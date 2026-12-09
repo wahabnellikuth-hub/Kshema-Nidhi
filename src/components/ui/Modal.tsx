@@ -41,21 +41,21 @@ export function Modal({
         aria-modal="true"
         className={`w-full ${maxWidthClass} max-h-[80vh] sm:max-h-[85vh] flex flex-col bg-white rounded-3xl sm:rounded-2xl shadow-2xl border border-slate-200 overflow-hidden`}
       >
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-slate-50/70">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-100 bg-slate-50/70">
           <div className="min-w-0">
-            <h2 className="text-lg font-bold text-slate-900 truncate">{title}</h2>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">{title}</h2>
             {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 -mr-1 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
+            className="p-1.5 -mr-1 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="overflow-y-auto px-5 py-4 pb-5 flex-1">{children}</div>
+        <div className="overflow-y-auto px-4 sm:px-5 py-3.5 pb-4 flex-1">{children}</div>
       </div>
     </div>
   );

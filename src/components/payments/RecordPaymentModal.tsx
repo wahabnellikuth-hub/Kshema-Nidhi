@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, UserCheck } from 'lucide-react';
+import { AlertTriangle, UserCheck } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import type { Member, Payment, PaymentMode, VerificationStatus } from '../../types/database';
 import { useApp } from '../../context/AppContext';
@@ -176,70 +176,80 @@ export function RecordPaymentModal({
       title={editingPayment ? 'Edit Payment Record' : 'Record Monthly Payment'}
       subtitle={`#${member.serial_number} • ${member.full_name}`}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-3">
         {error && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
             {error}
           </div>
         )}
 
-        {/* Member Summary Banner */}
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+        {/* Compact Member + Verified + Recording Organiser Strip */}
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 text-sm truncate">
+                #{member.serial_number} — {member.full_name}
+              </div>
+              <div className="text-[11px] text-blue-800 font-semibold inline-flex items-center gap-1 mt-0.5">
+                <UserCheck className="w-3 h-3 text-blue-600" />
+                By:{' '}
+                {editingPayment
+                  ? editingPayment.recorded_by_name || currentOrganiser?.full_name || 'Organiser'
+                  : currentOrganiser?.full_name || 'Organiser'}
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-[10px] text-slate-500">{getMonthLabel(year, month)}</div>
+              <div className="font-extrabold text-emerald-700 text-sm tabular-nums">
+                {formatINR(alreadyVerifiedTotal)} / {formatINR(minimumAmount)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Month & Date/Time in 2 Columns */}
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <div className="text-xs text-slate-500">Member</div>
-            <div className="font-bold text-slate-900 text-sm">
-              #{member.serial_number} — {member.full_name}
-            </div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Payment Month
+            </label>
+            <select
+              value={activePeriodKey}
+              disabled={Boolean(editingPayment)}
+              onChange={(e) => {
+                const [y, m] = e.target.value.split('-').map(Number);
+                if (y && m) setYear(y);
+                if (y && m) setMonth(m);
+              }}
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white disabled:bg-slate-100 text-xs sm:text-sm font-semibold outline-none focus:border-blue-500"
+            >
+              {periodOptions.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="text-right">
-            <div className="text-xs text-slate-500">Verified in {getMonthLabel(year, month)}</div>
-            <div className="font-bold text-emerald-700 text-sm tabular-nums">
-              {formatINR(alreadyVerifiedTotal)} / {formatINR(minimumAmount)}
-            </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Date & Time
+            </label>
+            <input
+              type="datetime-local"
+              required
+              value={paymentDate}
+              onChange={(e) => setPaymentDate(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 focus:border-blue-500 outline-none text-xs sm:text-sm"
+            />
           </div>
         </div>
 
-        {/* Recording Organiser (Stored Automatically) */}
-        <div className="px-3.5 py-2.5 rounded-xl bg-blue-50/70 border border-blue-100 flex items-center justify-between gap-2 text-xs">
-          <span className="text-blue-800 font-semibold inline-flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5 text-blue-600" />
-            Recording Organiser
-          </span>
-          <span className="font-bold text-blue-950">
-            {editingPayment
-              ? editingPayment.recorded_by_name || currentOrganiser?.full_name || 'Organiser'
-              : currentOrganiser?.full_name || 'Organiser'}
-          </span>
-        </div>
-
-        {/* Month */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">
-            Payment Month
-          </label>
-          <select
-            value={activePeriodKey}
-            disabled={Boolean(editingPayment)}
-            onChange={(e) => {
-              const [y, m] = e.target.value.split('-').map(Number);
-              if (y && m) setYear(y);
-              if (y && m) setMonth(m);
-            }}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white disabled:bg-slate-100 text-sm font-semibold outline-none focus:border-blue-500"
-          >
-            {periodOptions.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Amount + quick chips */}
+        {/* Amount + Quick Chips */}
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="text-xs font-semibold text-slate-600">
-              Payment Amount (₹) *
+            <label className="text-[11px] font-semibold text-slate-600">
+              Amount (₹) *
             </label>
             {remainingBeforeThis > 0 && remainingBeforeThis < minimumAmount && (
               <button
@@ -251,153 +261,97 @@ export function RecordPaymentModal({
               </button>
             )}
           </div>
-          <input
-            type="number"
-            min="1"
-            step="1"
-            required
-            value={amount}
-            onChange={(e) => {
-              setAmount(e.target.value);
-              setConfirmDuplicate(false);
-            }}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-lg font-extrabold text-slate-900 tabular-nums"
-          />
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {[100, 200, 300, 500, 1000].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setAmount(String(preset))}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
-                  Number(amount) === preset
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                ₹{preset}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min="1"
+              step="1"
+              required
+              value={amount}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setConfirmDuplicate(false);
+              }}
+              className="w-28 sm:w-32 px-3 py-2 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-base sm:text-lg font-extrabold text-slate-900 tabular-nums shrink-0"
+            />
+            <div className="flex flex-wrap gap-1">
+              {[100, 200, 300, 500, 1000].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setAmount(String(preset))}
+                  className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                    Number(amount) === preset
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  ₹{preset}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Payment Mode */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-            Payment Mode *
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            {(['UPI', 'Cash'] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => {
-                  setPaymentMode(mode);
-                  setConfirmDuplicate(false);
-                }}
-                className={`py-2.5 rounded-xl border text-sm font-bold transition-all ${
-                  paymentMode === mode
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
+        {/* Payment Mode & Optional Notes in 2 Columns on wider / stacked compact */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Payment Mode *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['UPI', 'Cash'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    setPaymentMode(mode);
+                    setConfirmDuplicate(false);
+                  }}
+                  className={`py-2 rounded-xl border text-xs sm:text-sm font-bold transition-all ${
+                    paymentMode === mode
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* Payment Date & Time */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">
-            Payment Date & Time
-          </label>
-          <input
-            type="datetime-local"
-            required
-            value={paymentDate}
-            onChange={(e) => setPaymentDate(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 outline-none text-sm"
-          />
-        </div>
-
-        {/* Verification Status */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-            Verification Status
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setVerificationStatus('verified')}
-              className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                verificationStatus === 'verified'
-                  ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-white text-slate-700 border-slate-200'
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              Save & Verify
-            </button>
-            <button
-              type="button"
-              onClick={() => setVerificationStatus('pending')}
-              className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                verificationStatus === 'pending'
-                  ? 'bg-amber-500 text-white border-amber-500'
-                  : 'bg-white text-slate-700 border-slate-200'
-              }`}
-            >
-              <Clock className="w-4 h-4" />
-              Pending Review
-            </button>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Notes (Optional)
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="e.g. GPay ref / 2nd instalment"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:border-blue-500 outline-none text-xs sm:text-sm"
+            />
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Only verified contributions are counted toward totals and paid member status.
-          </p>
-        </div>
-
-        {/* Notes */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">
-            Notes / Reference (Optional)
-          </label>
-          <input
-            type="text"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="e.g. GPay ref / 2nd instalment"
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:border-blue-500 outline-none text-sm"
-          />
         </div>
 
         {recentIdenticalEntry && (
-          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-0.5">
             <div className="font-bold flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               Possible Duplicate Detected
             </div>
             <p>
-              An identical {formatINR(numericAmount)} ({paymentMode}) entry was recorded for this
-              member within the last 5 minutes. Click{' '}
-              <strong>Confirm Separate Instalment</strong> below if this is a legitimate second
-              payment.
+              Identical {formatINR(numericAmount)} ({paymentMode}) recorded within 5 mins. Tap{' '}
+              <strong>Confirm Separate Instalment</strong> if intentional.
             </p>
           </div>
         )}
 
-        <div className="flex gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-sm hover:bg-slate-50"
-          >
-            Cancel
-          </button>
+        <div className="flex flex-col items-center gap-2 pt-1">
           <button
             type="submit"
             disabled={saving}
-            className={`flex-1 py-2.5 rounded-xl text-white font-semibold text-sm shadow-xs disabled:opacity-60 ${
+            className={`w-full max-w-xs py-2.5 px-5 rounded-xl text-white font-bold text-sm shadow-sm disabled:opacity-60 ${
               recentIdenticalEntry
                 ? 'bg-amber-600 hover:bg-amber-700'
                 : 'bg-emerald-600 hover:bg-emerald-700'
@@ -409,9 +363,14 @@ export function RecordPaymentModal({
                 ? 'Save Changes'
                 : recentIdenticalEntry
                   ? 'Confirm Separate Instalment'
-                  : verificationStatus === 'verified'
-                    ? 'Save & Verify Payment'
-                    : 'Save as Pending'}
+                  : 'Save & Verify Payment'}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs font-semibold text-slate-500 hover:text-slate-800 py-1 px-4"
+          >
+            Cancel
           </button>
         </div>
       </form>
