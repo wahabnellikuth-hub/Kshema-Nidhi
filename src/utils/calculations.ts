@@ -1,6 +1,7 @@
 import type {
   DailyReportSummary,
   Member,
+  MemberLoanMonthStatus,
   MemberMonthlyStatus,
   MonthlyPeriod,
   MonthlySummary,
@@ -15,7 +16,8 @@ export function isCountedPayment(payment: Payment): boolean {
 export function computeMemberMonthlyStatuses(
   members: Member[],
   periodPayments: Payment[],
-  minimumAmount: number
+  minimumAmount: number,
+  loanStatusMap?: Map<string, MemberLoanMonthStatus>
 ): MemberMonthlyStatus[] {
   const paymentsByMember = new Map<string, Payment[]>();
   for (const payment of periodPayments) {
@@ -50,6 +52,8 @@ export function computeMemberMonthlyStatuses(
       }
     }
 
+    const loanStatus = loanStatusMap?.get(member.id) ?? null;
+
     if (!member.is_active) {
       return {
         member,
@@ -60,11 +64,14 @@ export function computeMemberMonthlyStatuses(
         isPartial: false,
         instalmentCount,
         payments: memberPayments,
+        loanStatus,
       };
     }
 
-    const isPaid = verifiedTotal >= minimumAmount;
-    const remainingBalance = isPaid ? 0 : Math.max(0, minimumAmount - verifiedTotal);
+    const isSubPaid = verifiedTotal >= minimumAmount;
+    const isLoanCleared = loanStatus ? loanStatus.isMonthLoanPaid : true;
+    const isPaid = isSubPaid && isLoanCleared;
+    const remainingBalance = isSubPaid ? 0 : Math.max(0, minimumAmount - verifiedTotal);
     const isPartial = verifiedTotal > 0 && verifiedTotal < minimumAmount;
 
     return {
@@ -76,6 +83,7 @@ export function computeMemberMonthlyStatuses(
       isPartial,
       instalmentCount,
       payments: memberPayments,
+      loanStatus,
     };
   });
 }
@@ -83,9 +91,15 @@ export function computeMemberMonthlyStatuses(
 export function computeMonthlySummary(
   members: Member[],
   periodPayments: Payment[],
-  period: Pick<MonthlyPeriod, 'period_key' | 'minimum_amount'>
+  period: Pick<MonthlyPeriod, 'period_key' | 'minimum_amount'>,
+  loanStatusMap?: Map<string, MemberLoanMonthStatus>
 ): MonthlySummary {
-  const statuses = computeMemberMonthlyStatuses(members, periodPayments, Number(period.minimum_amount));
+  const statuses = computeMemberMonthlyStatuses(
+    members,
+    periodPayments,
+    Number(period.minimum_amount),
+    loanStatusMap
+  );
 
   let totalActiveMembers = 0;
   let inactiveMembersCount = 0;

@@ -102,9 +102,101 @@ export interface OrganisationSettings {
   banner_url: string | null;
   default_minimum_contribution: number;
   payment_deadline_text: string;
+  loan_management_enabled: boolean;
   reminder_template: string;
   updated_at: string;
   updated_by: string | null;
+}
+
+export type LoanStatus = 'active' | 'completed' | 'cancelled';
+
+export interface MemberLoan {
+  id: string;
+  member_id: string;
+  loan_amount: number;
+  total_months: number;
+  monthly_installment: number;
+  disbursed_year: number;
+  disbursed_month: number;
+  disbursed_date: string;
+  prior_paid_months: number;
+  prior_paid_amount: number;
+  status: LoanStatus;
+  notes: string | null;
+  recorded_by: string | null;
+  recorded_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoanPayment {
+  id: string;
+  loan_id: string;
+  member_id: string;
+  monthly_period_id: string;
+  installment_number: number;
+  amount: number;
+  payment_mode: PaymentMode;
+  payment_date: string;
+  recorded_by: string | null;
+  recorded_by_name: string;
+  notes: string | null;
+  client_request_id: string | null;
+  is_reversed: boolean;
+  reversed_by: string | null;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoanScheduleItem {
+  installmentNumber: number;
+  year: number;
+  month: number;
+  periodKey: string;
+  label: string;
+  state: 'prior_paid' | 'paid' | 'partial' | 'due' | 'upcoming';
+  paidAmount: number;
+  expectedAmount: number;
+}
+
+export interface MemberLoanMonthStatus {
+  loan: MemberLoan;
+  installmentNumberInSelectedMonth: number | null; // null if selected month is outside schedule or before start
+  isDueInSelectedMonth: boolean;
+  paidInSelectedMonth: number;
+  dueAmountInSelectedMonth: number;
+  remainingInSelectedMonth: number;
+  isMonthLoanPaid: boolean;
+  totalPaidMonths: number;
+  remainingMonths: number;
+  totalPaidAllTime: number;
+  remainingLoanBalance: number;
+  isLoanFullyPaid: boolean;
+  monthPayments: LoanPayment[];
+  schedule: LoanScheduleItem[];
+}
+
+export interface MonthlyLoanSummary {
+  totalLoanMembers: number;
+  paidLoanMembersCount: number;
+  pendingLoanMembersCount: number;
+  totalLoanCollected: number;
+  upiLoanCollected: number;
+  cashLoanCollected: number;
+}
+
+export interface DailyLoanReportSummary {
+  dateKey: string;
+  totalLoanCollected: number;
+  payingLoanMembersCount: number;
+  upiLoanCollected: number;
+  cashLoanCollected: number;
+  transactions: Array<{
+    payment: LoanPayment;
+    member: Member | undefined;
+  }>;
 }
 
 export interface MemberMonthlyStatus {
@@ -116,6 +208,7 @@ export interface MemberMonthlyStatus {
   isPartial: boolean;
   instalmentCount: number;
   payments: Payment[];
+  loanStatus?: MemberLoanMonthStatus | null;
 }
 
 export interface MonthlySummary {

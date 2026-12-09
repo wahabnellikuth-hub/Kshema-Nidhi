@@ -147,10 +147,14 @@ create table if not exists public.organisation_settings (
   banner_url text,
   default_minimum_contribution numeric(10, 2) not null default 200.00 check (default_minimum_contribution > 0),
   payment_deadline_text text not null default '1st–10th',
+  loan_management_enabled boolean not null default false,
   reminder_template text not null default E'*അറിയിപ്പ്*\n\nപ്രിയ {{serial_number}}. {{member_name}},\n\nഇന്ന് {{today_date}}. {{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ (₹{{minimum_amount}}) പെട്ടെന്ന് അടച്ചു തീർക്കുക.\n\n{{balance_note}}\n\nNB: Gpay ചെയ്യുകയാണെങ്കിൽ ഗ്രൂപ്പിൽ വിട്ട QR Code ഉപയോഗിച്ച് മാത്രം Payment ചെയ്യുക.\n\nചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി.',
   updated_at timestamptz not null default now(),
   updated_by uuid references public.organisers(id) on delete set null
 );
+
+alter table public.organisation_settings
+  add column if not exists loan_management_enabled boolean not null default false;
 
 insert into public.organisation_settings (id)
 values (1)
@@ -440,6 +444,112 @@ create policy "Only super admins can update settings"
   to authenticated
   using (private.current_organiser_role() = 'super_admin')
   with check (private.current_organiser_role() = 'super_admin');
+
+-- ----------------------------------------------------------------------------
+-- 8. MEMBER LOANS (Interest-Free Community Loans)
+-- ----------------------------------------------------------------------------
+create table if not exists public.member_loans (
+  id uuid primary key default gen_random_uuid(),
+  member_id uuid not null references public.members(id) on delete restrict,
+  loan_amount numeric(10, 2) not null default 10000.00 check (loan_amount > 0),
+  total_months integer not null default 10 check (total_months > 0),
+  monthly_installment numeric(10, 2) not null default 1000.00 check (monthly_installment > 0),
+  disbursed_year integer not null check (disbursed_year >= 2026),
+  disbursed_month integer not null check (disbursed_month between 1 and 12),
+  disbursed_date timestamptz not null default now(),
+  prior_paid_months integer not null default 0 check (prior_paid_months >= 0),
+  prior_paid_amount numeric(10, 2) not null default 0 check (prior_paid_amount >= 0),
+  status text not null default 'active' check (status in ('active', 'completed', 'cancelled')),
+  notes text,
+  recorded_by uuid references public.organisers(id) on delete set null,
+  recorded_by_name text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_member_loans_member_id on public.member_loans(member_id);
+create index if not exists idx_member_loans_status on public.member_loans(status);
+
+drop trigger if exists trg_member_loans_updated_at on public.member_loans;
+create trigger trg_member_loans_updated_at
+  before update on public.member_loans
+  for each row execute function public.set_updated_at();
+
+create table if not exists public.loan_payments (
+  id uuid primary key default gen_random_uuid(),
+  loan_id uuid not null references public.member_loans(id) on delete restrict,
+  member_id uuid not null references public.members(id) on delete restrict,
+  monthly_period_id uuid not null references public.monthly_periods(id) on delete restrict,
+  installment_number integer not null default 1 check (installment_number > 0),
+  amount numeric(10, 2) not null check (amount > 0),
+  payment_mode text not null check (payment_mode in ('UPI', 'Cash')),
+  payment_date timestamptz not null default now(),
+  recorded_by uuid references public.organisers(id) on delete set null,
+  recorded_by_name text not null default '',
+  notes text,
+  client_request_id text unique,
+  is_reversed boolean not null default false,
+  reversed_by uuid references public.organisers(id) on delete set null,
+  reversed_at timestamptz,
+  reversal_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_loan_payments_loan_id on public.loan_payments(loan_id);
+create index if not exists idx_loan_payments_period_member on public.loan_payments(monthly_period_id, member_id);
+create index if not exists idx_loan_payments_payment_date on public.loan_payments(payment_date);
+
+drop trigger if exists trg_loan_payments_updated_at on public.loan_payments;
+create trigger trg_loan_payments_updated_at
+  before update on public.loan_payments
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_loan_payments_open_period on public.loan_payments;
+create trigger trg_loan_payments_open_period
+  before insert or update on public.loan_payments
+  for each row execute function public.enforce_open_monthly_period();
+
+alter table public.member_loans enable row level security;
+alter table public.loan_payments enable row level security;
+
+drop policy if exists "Active team can view loans" on public.member_loans;
+create policy "Active team can view loans"
+  on public.member_loans for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can insert loans" on public.member_loans;
+create policy "Organisers and admins can insert loans"
+  on public.member_loans for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Organisers and admins can update loans" on public.member_loans;
+create policy "Organisers and admins can update loans"
+  on public.member_loans for update
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'))
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Active team can view loan payments" on public.loan_payments;
+create policy "Active team can view loan payments"
+  on public.loan_payments for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can record loan payments" on public.loan_payments;
+create policy "Organisers and admins can record loan payments"
+  on public.loan_payments for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Organisers and admins can update/reverse loan payments" on public.loan_payments;
+create policy "Organisers and admins can update/reverse loan payments"
+  on public.loan_payments for update
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'))
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
 
 -- Explicit role grants for Supabase Data API (RLS enforces row access)
 grant usage on schema public to anon, authenticated;

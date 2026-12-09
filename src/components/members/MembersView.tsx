@@ -9,10 +9,13 @@ import {
   IndianRupee,
   History,
   Users,
+  Coins,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { Member, MemberMonthlyStatus } from '../../types/database';
+import type { Member, MemberLoanMonthStatus, MemberMonthlyStatus } from '../../types/database';
 import { computeMemberMonthlyStatuses } from '../../utils/calculations';
+import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import {
   formatINR,
   getShortOrganiserName,
@@ -22,6 +25,9 @@ import { exportMembersToExcel } from '../../utils/exports';
 import { MonthSelector } from '../common/MonthSelector';
 import { MemberFormModal } from './MemberFormModal';
 import { PdfImportModal } from './PdfImportModal';
+import { LoanFormModal } from '../loans/LoanFormModal';
+import { LoanDetailsModal } from '../loans/LoanDetailsModal';
+import { RecordLoanPaymentModal } from '../loans/RecordLoanPaymentModal';
 
 interface MembersViewProps {
   onRecordPaymentForMember: (member: Member) => void;
@@ -35,8 +41,14 @@ export function MembersView({
   const {
     members,
     payments,
+    memberLoans,
+    loanPayments,
+    monthlyPeriods,
     selectedPeriod,
+    selectedYear,
+    selectedMonth,
     settings,
+    loanManagementEnabled,
     canEdit,
   } = useApp();
 
@@ -47,6 +59,13 @@ export function MembersView({
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [assignLoanMode, setAssignLoanMode] = useState(false);
+  const [loanModalMember, setLoanModalMember] = useState<Member | null>(null);
+  const [viewingLoanMember, setViewingLoanMember] = useState<Member | null>(null);
+  const [recordingLoanState, setRecordingLoanState] = useState<{
+    member: Member;
+    loanStatus: MemberLoanMonthStatus;
+  } | null>(null);
 
   const minimumAmount = Number(
     selectedPeriod?.minimum_amount ?? settings.default_minimum_contribution ?? 200
@@ -57,9 +76,31 @@ export function MembersView({
     return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
   }, [payments, selectedPeriod]);
 
+  const loanStatusMap = useMemo(() => {
+    if (!loanManagementEnabled) return undefined;
+    return buildMemberLoanStatusMap({
+      members,
+      loans: memberLoans,
+      allLoanPayments: loanPayments,
+      monthlyPeriods,
+      selectedYear,
+      selectedMonth,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [
+    loanManagementEnabled,
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    selectedMonth,
+    selectedPeriod?.id,
+    selectedYear,
+  ]);
+
   const memberStatuses: MemberMonthlyStatus[] = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
-    [members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const filteredStatuses = useMemo(() => {
@@ -104,26 +145,22 @@ export function MembersView({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => exportMembersToExcel(members)}
-            disabled={members.length === 0}
-            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5"
-          >
-            <Download className="w-4 h-4" />
-            Excel
-          </button>
-
           {canEdit && (
             <>
-              <button
-                type="button"
-                onClick={() => setPdfModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-semibold hover:bg-amber-100 inline-flex items-center gap-1.5"
-              >
-                <FileUp className="w-4 h-4 text-amber-600" />
-                PDF Import
-              </button>
+              {loanManagementEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setAssignLoanMode((prev) => !prev)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors ${
+                    assignLoanMode
+                      ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-300'
+                      : 'bg-amber-400 hover:bg-amber-500 text-slate-950'
+                  }`}
+                >
+                  <Coins className="w-4 h-4" />
+                  {assignLoanMode ? 'Done Assigning' : 'Add Loan'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -140,19 +177,60 @@ export function MembersView({
         </div>
       </div>
 
+      {assignLoanMode && loanManagementEnabled && canEdit && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-900">
+          <span className="font-semibold">
+            Loan mode active: tap the gold <strong>Loan</strong> button on any active member card to assign an interest-free loan.
+          </span>
+          <button
+            type="button"
+            onClick={() => setAssignLoanMode(false)}
+            className="p-1 rounded-lg hover:bg-amber-100 text-amber-800 shrink-0"
+            aria-label="Close loan mode"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <MonthSelector />
 
       {/* Search and Filters */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3 shadow-2xs">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => exportMembersToExcel(members)}
+            disabled={members.length === 0}
+            title="Export members to Excel"
+            aria-label="Export members to Excel"
+            className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 shrink-0"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setPdfModalOpen(true)}
+              title="Import members from PDF"
+              aria-label="Import members from PDF"
+              className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 shrink-0"
+            >
+              <FileUp className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -221,6 +299,7 @@ export function MembersView({
               classification,
               isPartial,
               payments: memberMonthTxs,
+              loanStatus,
             }) => {
               const shortOrganisers = Array.from(
                 new Set(
@@ -235,11 +314,16 @@ export function MembersView({
                 : classification === 'pending'
                   ? 'bg-red-50 text-red-700 border-red-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200';
+              const hasVisibleLoan = Boolean(loanManagementEnabled && loanStatus);
 
             return (
               <div
                 key={member.id}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between gap-3"
+                className={`rounded-2xl border p-4 shadow-2xs flex flex-col justify-between gap-3 ${
+                  hasVisibleLoan
+                    ? 'bg-gradient-to-br from-amber-50/55 via-white to-white border-amber-300'
+                    : 'bg-white border-slate-200/80'
+                }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
@@ -268,17 +352,34 @@ export function MembersView({
                   </div>
 
                   <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${badge}`}
-                    >
-                      {classification === 'paid'
-                        ? 'PAID'
-                        : classification === 'inactive'
-                          ? 'INACTIVE'
-                          : isPartial
-                            ? 'PARTIAL'
-                            : 'PENDING'}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {hasVisibleLoan && loanStatus && (
+                        <button
+                          type="button"
+                          onClick={() => setViewingLoanMember(member)}
+                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                          title="View loan schedule"
+                        >
+                          <Coins className="w-3 h-3 text-amber-700" />
+                          {loanStatus.installmentNumberInSelectedMonth
+                            ? `M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months}`
+                            : loanStatus.isLoanFullyPaid
+                              ? 'LOAN PAID'
+                              : 'LOAN'}
+                        </button>
+                      )}
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${badge}`}
+                      >
+                        {classification === 'paid'
+                          ? 'PAID'
+                          : classification === 'inactive'
+                            ? 'INACTIVE'
+                            : isPartial
+                              ? 'PARTIAL'
+                              : 'PENDING'}
+                      </span>
+                    </div>
                     {shortOrganisers && (
                       <span className="text-[10px] font-medium text-slate-400 leading-none">
                         by {shortOrganisers}
@@ -301,6 +402,11 @@ export function MembersView({
                           {formatINR(remainingBalance)}
                         </span>
                       </>
+                    )}
+                    {hasVisibleLoan && loanStatus && (
+                      <div className="mt-0.5 text-[11px] text-amber-800 font-semibold tabular-nums">
+                        Loan Bal: {formatINR(loanStatus.remainingLoanBalance)} • {loanStatus.totalPaidMonths}/{loanStatus.loan.total_months}m
+                      </div>
                     )}
                   </div>
 
@@ -330,7 +436,7 @@ export function MembersView({
                         </button>
 
                         {member.is_active &&
-                          classification !== 'paid' &&
+                          verifiedTotal < minimumAmount &&
                           selectedPeriod?.status !== 'closed' && (
                             <button
                               type="button"
@@ -339,6 +445,20 @@ export function MembersView({
                             >
                               <IndianRupee className="w-3.5 h-3.5" />
                               Pay
+                            </button>
+                          )}
+
+                        {loanManagementEnabled &&
+                          assignLoanMode &&
+                          member.is_active &&
+                          (!loanStatus || loanStatus.isLoanFullyPaid) && (
+                            <button
+                              type="button"
+                              onClick={() => setLoanModalMember(member)}
+                              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                            >
+                              <Coins className="w-3.5 h-3.5" />
+                              Loan
                             </button>
                           )}
                       </>
@@ -359,6 +479,29 @@ export function MembersView({
       />
 
       <PdfImportModal isOpen={pdfModalOpen} onClose={() => setPdfModalOpen(false)} />
+
+      <LoanFormModal
+        isOpen={Boolean(loanModalMember)}
+        onClose={() => setLoanModalMember(null)}
+        member={loanModalMember}
+      />
+
+      <LoanDetailsModal
+        isOpen={Boolean(viewingLoanMember)}
+        onClose={() => setViewingLoanMember(null)}
+        member={viewingLoanMember}
+        loanStatus={viewingLoanMember ? loanStatusMap?.get(viewingLoanMember.id) ?? null : null}
+        onRecordLoanInstallment={(targetMember, targetLoanStatus) =>
+          setRecordingLoanState({ member: targetMember, loanStatus: targetLoanStatus })
+        }
+      />
+
+      <RecordLoanPaymentModal
+        isOpen={Boolean(recordingLoanState)}
+        onClose={() => setRecordingLoanState(null)}
+        member={recordingLoanState?.member ?? null}
+        loanStatus={recordingLoanState?.loanStatus ?? null}
+      />
     </div>
   );
 }

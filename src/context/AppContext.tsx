@@ -3,7 +3,9 @@ import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   ActivityLog,
+  LoanPayment,
   Member,
+  MemberLoan,
   MonthlyPeriod,
   Organiser,
   OrganiserRole,
@@ -43,9 +45,12 @@ interface AppContextValue {
   goToNextMonth: () => void;
   setSelectedMonthYear: (year: number, month: number) => void;
   settings: OrganisationSettings;
+  loanManagementEnabled: boolean;
   members: Member[];
   monthlyPeriods: MonthlyPeriod[];
   payments: Payment[];
+  memberLoans: MemberLoan[];
+  loanPayments: LoanPayment[];
   organisers: Organiser[];
   activityLogs: ActivityLog[];
   reminderLogs: ReminderLog[];
@@ -108,12 +113,38 @@ interface AppContextValue {
         | 'subtitle'
         | 'default_minimum_contribution'
         | 'payment_deadline_text'
+        | 'loan_management_enabled'
         | 'reminder_template'
         | 'logo_url'
         | 'banner_url'
       >
     >
   ) => Promise<boolean>;
+  issueLoan: (input: {
+    member_id: string;
+    loan_amount: number;
+    total_months: number;
+    monthly_installment: number;
+    disbursed_year: number;
+    disbursed_month: number;
+    disbursed_date: string;
+    prior_paid_months: number;
+    prior_paid_amount: number;
+    notes?: string;
+  }) => Promise<boolean>;
+  recordLoanPayment: (input: {
+    loan_id: string;
+    member_id: string;
+    year: number;
+    month: number;
+    installment_number: number;
+    amount: number;
+    payment_mode: PaymentMode;
+    payment_date: string;
+    notes?: string;
+    client_request_id: string;
+  }) => Promise<boolean>;
+  reverseLoanPayment: (loanPaymentId: string, reason: string) => Promise<boolean>;
   uploadBrandingImage: (file: File, kind: 'logo' | 'banner') => Promise<string | null>;
   addOrUpdateOrganiser: (input: {
     id?: string;
@@ -135,6 +166,7 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   banner_url: null,
   default_minimum_contribution: 200,
   payment_deadline_text: '1st–10th',
+  loan_management_enabled: false,
   reminder_template: DEFAULT_REMINDER_TEMPLATE,
   updated_at: new Date().toISOString(),
   updated_by: null,
@@ -159,6 +191,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [monthlyPeriods, setMonthlyPeriods] = useState<MonthlyPeriod[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [memberLoans, setMemberLoans] = useState<MemberLoan[]>([]);
+  const [loanPayments, setLoanPayments] = useState<LoanPayment[]>([]);
   const [organisers, setOrganisers] = useState<Organiser[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [reminderLogs, setReminderLogs] = useState<ReminderLog[]>([]);
@@ -240,9 +274,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       const fetchAllRows = async <T,>(
-        table: 'members' | 'payments',
+        table: 'members' | 'payments' | 'member_loans' | 'loan_payments',
         orderCol: string,
-        ascending: boolean
+        ascending: boolean,
+        optionalIfMissing = false
       ): Promise<T[]> => {
         if (!supabase) return [];
         const pageSize = 1000;
@@ -257,7 +292,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             .order('id', { ascending: true })
             .range(from, from + pageSize - 1);
 
-          if (error) throw error;
+          if (error) {
+            if (optionalIfMissing && (error.code === '42P01' || error.message.includes('does not exist'))) {
+              return [];
+            }
+            throw error;
+          }
           const batch = (data ?? []) as T[];
           rows.push(...batch);
           if (batch.length < pageSize) break;
@@ -271,6 +311,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         allMembers,
         periodsRes,
         allPayments,
+        allLoans,
+        allLoanPayments,
         organisersRes,
         logsRes,
         remindersRes,
@@ -279,6 +321,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchAllRows<Member>('members', 'serial_number', true),
         supabase.from('monthly_periods').select('*').order('year', { ascending: true }).order('month', { ascending: true }),
         fetchAllRows<Payment>('payments', 'payment_date', false),
+        fetchAllRows<MemberLoan>('member_loans', 'created_at', false, true),
+        fetchAllRows<LoanPayment>('loan_payments', 'payment_date', false, true),
         supabase.from('organisers').select('*').order('created_at', { ascending: true }),
         supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(250),
         supabase.from('reminder_logs').select('*').order('created_at', { ascending: false }).limit(250),
@@ -291,11 +335,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (remindersRes.error) throw remindersRes.error;
 
       if (settingsRes.data) {
-        setSettings(settingsRes.data as OrganisationSettings);
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          ...(settingsRes.data as Partial<OrganisationSettings>),
+        });
       }
       setMembers(allMembers);
       setMonthlyPeriods((periodsRes.data ?? []) as MonthlyPeriod[]);
       setPayments(allPayments);
+      setMemberLoans(allLoans);
+      setLoanPayments(allLoanPayments);
       setOrganisers((organisersRes.data ?? []) as Organiser[]);
       setActivityLogs((logsRes.data ?? []) as ActivityLog[]);
       setReminderLogs((remindersRes.data ?? []) as ReminderLog[]);
@@ -921,6 +970,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'subtitle'
           | 'default_minimum_contribution'
           | 'payment_deadline_text'
+          | 'loan_management_enabled'
           | 'reminder_template'
           | 'logo_url'
           | 'banner_url'
@@ -1066,6 +1116,214 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentOrganiser, isSuperAdmin, refreshAllData, showToast, writeActivityLog]
   );
 
+  const issueLoan = useCallback(
+    async (input: {
+      member_id: string;
+      loan_amount: number;
+      total_months: number;
+      monthly_installment: number;
+      disbursed_year: number;
+      disbursed_month: number;
+      disbursed_date: string;
+      prior_paid_months: number;
+      prior_paid_amount: number;
+      notes?: string;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to issue loans.');
+        return false;
+      }
+
+      const isAlreadyCompleted = input.prior_paid_amount >= input.loan_amount;
+      const { data, error } = await supabase
+        .from('member_loans')
+        .insert({
+          member_id: input.member_id,
+          loan_amount: input.loan_amount,
+          total_months: input.total_months,
+          monthly_installment: input.monthly_installment,
+          disbursed_year: input.disbursed_year,
+          disbursed_month: input.disbursed_month,
+          disbursed_date: input.disbursed_date,
+          prior_paid_months: input.prior_paid_months,
+          prior_paid_amount: input.prior_paid_amount,
+          status: isAlreadyCompleted ? 'completed' : 'active',
+          notes: input.notes?.trim() || null,
+          recorded_by: currentOrganiser.id,
+          recorded_by_name: currentOrganiser.full_name,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const member = members.find((m) => m.id === input.member_id);
+      const saved = data as MemberLoan;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_issued',
+        entity_type: 'loan',
+        entity_id: saved.id,
+        summary: `Issued ₹${saved.loan_amount} interest-free loan (${saved.total_months} months) to #${member?.serial_number ?? ''} ${member?.full_name ?? 'Member'}`,
+        new_data: saved as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', `Loan of ₹${saved.loan_amount} activated for ${member?.full_name ?? 'member'}.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, members, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const recordLoanPayment = useCallback(
+    async (input: {
+      loan_id: string;
+      member_id: string;
+      year: number;
+      month: number;
+      installment_number: number;
+      amount: number;
+      payment_mode: PaymentMode;
+      payment_date: string;
+      notes?: string;
+      client_request_id: string;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to record loan payments.');
+        return false;
+      }
+
+      const period = await ensurePeriodExists(input.year, input.month);
+      if (!period) return false;
+      if (period.status === 'closed') {
+        showToast('error', `${period.period_key} is closed. No new loan payments can be recorded.`);
+        return false;
+      }
+
+      const { data, error } = await supabase
+        .from('loan_payments')
+        .insert({
+          loan_id: input.loan_id,
+          member_id: input.member_id,
+          monthly_period_id: period.id,
+          installment_number: input.installment_number,
+          amount: input.amount,
+          payment_mode: input.payment_mode,
+          payment_date: input.payment_date,
+          recorded_by: currentOrganiser.id,
+          recorded_by_name: currentOrganiser.full_name,
+          notes: input.notes?.trim() || null,
+          client_request_id: input.client_request_id,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        if (error.message.includes('client_request_id')) {
+          showToast('info', 'Duplicate submission prevented — this loan installment was already saved.');
+          return true;
+        }
+        showToast('error', error.message);
+        return false;
+      }
+
+      const saved = data as LoanPayment;
+      const loan = memberLoans.find((l) => l.id === input.loan_id);
+      if (loan) {
+        const prevAppPaid = loanPayments
+          .filter((lp) => lp.loan_id === loan.id && !lp.is_reversed)
+          .reduce((sum, lp) => sum + Number(lp.amount), 0);
+        const totalPaidAfter = Number(loan.prior_paid_amount) + prevAppPaid + Number(saved.amount);
+        if (totalPaidAfter >= Number(loan.loan_amount) && loan.status !== 'completed') {
+          await supabase.from('member_loans').update({ status: 'completed' }).eq('id', loan.id);
+        }
+      }
+
+      const member = members.find((m) => m.id === input.member_id);
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_payment_added',
+        entity_type: 'loan_payment',
+        entity_id: saved.id,
+        summary: `Recorded loan installment #${saved.installment_number} ₹${saved.amount} (${saved.payment_mode}) for ${member?.full_name ?? 'Member'} (${period.period_key})`,
+        new_data: saved as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', `Loan installment of ₹${saved.amount} recorded.`);
+      return true;
+    },
+    [
+      canEdit,
+      currentOrganiser,
+      ensurePeriodExists,
+      loanPayments,
+      memberLoans,
+      members,
+      refreshAllData,
+      showToast,
+      writeActivityLog,
+    ]
+  );
+
+  const reverseLoanPayment = useCallback(
+    async (loanPaymentId: string, reason: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to reverse loan payments.');
+        return false;
+      }
+      if (!reason.trim()) {
+        showToast('error', 'A reversal reason is required.');
+        return false;
+      }
+
+      const existing = loanPayments.find((lp) => lp.id === loanPaymentId);
+      const { data, error } = await supabase
+        .from('loan_payments')
+        .update({
+          is_reversed: true,
+          reversed_by: currentOrganiser.id,
+          reversed_at: new Date().toISOString(),
+          reversal_reason: reason.trim(),
+        })
+        .eq('id', loanPaymentId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      if (existing) {
+        await supabase
+          .from('member_loans')
+          .update({ status: 'active' })
+          .eq('id', existing.loan_id)
+          .eq('status', 'completed');
+      }
+
+      const updated = data as LoanPayment;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_payment_reversed',
+        entity_type: 'loan_payment',
+        entity_id: updated.id,
+        summary: `Reversed loan payment ₹${updated.amount} (${reason.trim()})`,
+        old_data: existing ? (existing as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('info', 'Loan payment reversed.');
+      return true;
+    },
+    [canEdit, currentOrganiser, loanPayments, refreshAllData, showToast, writeActivityLog]
+  );
+
   const setPeriodStatus = useCallback(
     async (periodId: string, status: 'open' | 'closed', notes?: string) => {
       if (!supabase || !canEdit || !currentOrganiser) {
@@ -1124,9 +1382,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     goToNextMonth,
     setSelectedMonthYear,
     settings,
+    loanManagementEnabled: Boolean(settings.loan_management_enabled),
     members,
     monthlyPeriods,
     payments,
+    memberLoans,
+    loanPayments,
     organisers,
     activityLogs,
     reminderLogs,
@@ -1147,6 +1408,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reversePayment,
     logReminderOpened,
     updateSettings,
+    issueLoan,
+    recordLoanPayment,
+    reverseLoanPayment,
     uploadBrandingImage,
     addOrUpdateOrganiser,
     setPeriodStatus,

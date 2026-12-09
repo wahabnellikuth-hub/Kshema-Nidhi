@@ -13,6 +13,7 @@ import {
 import { Modal } from '../ui/Modal';
 import { useApp } from '../../context/AppContext';
 import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import { buildMemberLoanStatusMap, computeMonthlyLoanSummary } from '../../utils/loanCalculations';
 import { getMonthLabel } from '../../utils/periods';
 import {
   buildCategoryMembersWhatsAppText,
@@ -33,10 +34,14 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
     settings,
     members,
     payments,
+    memberLoans,
+    loanPayments,
+    monthlyPeriods,
     selectedPeriod,
     selectedPeriodKey,
     selectedYear,
     selectedMonth,
+    loanManagementEnabled,
     showToast,
   } = useApp();
 
@@ -64,19 +69,55 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
     return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
   }, [payments, selectedPeriod]);
 
+  const loanStatusMap = useMemo(() => {
+    if (!loanManagementEnabled) return undefined;
+    return buildMemberLoanStatusMap({
+      members,
+      loans: memberLoans,
+      allLoanPayments: loanPayments,
+      monthlyPeriods,
+      selectedYear,
+      selectedMonth,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [
+    loanManagementEnabled,
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    selectedMonth,
+    selectedPeriod?.id,
+    selectedYear,
+  ]);
+
   const memberStatuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
-    [members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(members, periodPayments, {
-        period_key: selectedPeriodKey,
-        minimum_amount: minimumAmount,
-      }),
-    [members, minimumAmount, periodPayments, selectedPeriodKey]
+      computeMonthlySummary(
+        members,
+        periodPayments,
+        {
+          period_key: selectedPeriodKey,
+          minimum_amount: minimumAmount,
+        },
+        loanStatusMap
+      ),
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
+
+  const monthlyLoanSummary = useMemo(() => {
+    if (!loanManagementEnabled || !loanStatusMap) return undefined;
+    return computeMonthlyLoanSummary({
+      loanStatusMap,
+      allLoanPayments: loanPayments,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [loanManagementEnabled, loanPayments, loanStatusMap, selectedPeriod?.id]);
 
   const activeTimestamp = includeTimestamp ? generatedAt : null;
 
@@ -94,6 +135,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
             organisationName: settings.organisation_name,
             monthLabel,
             summary,
+            loanSummary: monthlyLoanSummary,
             includeCollectedAmount,
             generatedAt: activeTimestamp,
           }),
@@ -102,6 +144,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
       includeCollectedAmount,
       memberStatuses,
       monthLabel,
+      monthlyLoanSummary,
       settings.organisation_name,
       summary,
       textMode,
@@ -145,6 +188,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
       subtitle: settings.subtitle,
       monthLabel,
       summary,
+      loanSummary: monthlyLoanSummary,
       includeCollectedAmount,
       includeSubtitle,
       generatedAt: activeTimestamp,
@@ -171,20 +215,44 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
             <div className="text-sm sm:text-base font-extrabold text-emerald-700 tabular-nums">
               {summary.paidMembersCount} / {summary.totalActiveMembers}
             </div>
+            {loanManagementEnabled && monthlyLoanSummary && (
+              <div className="text-[10px] font-bold text-emerald-700/90 mt-1 tabular-nums truncate">
+                Paid Loan: {monthlyLoanSummary.paidLoanMembersCount}
+              </div>
+            )}
           </div>
           <div className="p-3 rounded-2xl bg-red-50 border border-red-200">
             <div className="text-[11px] font-semibold text-red-800">Pending</div>
             <div className="text-sm sm:text-base font-extrabold text-red-600 tabular-nums">
               {summary.pendingMembersCount}
             </div>
+            {loanManagementEnabled && monthlyLoanSummary && (
+              <div className="text-[10px] font-bold text-red-700/90 mt-1 tabular-nums truncate">
+                Pending Loan: {monthlyLoanSummary.pendingLoanMembersCount}
+              </div>
+            )}
           </div>
           <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200">
             <div className="text-[11px] font-semibold text-blue-800">Completion</div>
             <div className="text-sm sm:text-base font-extrabold text-blue-700 tabular-nums">
               {summary.completionPercentage}%
             </div>
+            {loanManagementEnabled && monthlyLoanSummary && (
+              <div className="text-[10px] font-bold text-blue-800/90 mt-1 tabular-nums truncate">
+                Loan Members: {monthlyLoanSummary.totalLoanMembers}
+              </div>
+            )}
           </div>
         </div>
+
+        {loanManagementEnabled && monthlyLoanSummary && (
+          <div className="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-amber-900 tabular-nums">
+            <span>Loan Members: {monthlyLoanSummary.totalLoanMembers}</span>
+            <span>Paid Loan: {monthlyLoanSummary.paidLoanMembersCount}</span>
+            <span>Pending Loan: {monthlyLoanSummary.pendingLoanMembersCount}</span>
+            <span>Loan Collected: ₹{monthlyLoanSummary.totalLoanCollected.toLocaleString('en-IN')}</span>
+          </div>
+        )}
 
         {/* Status Options */}
         <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3">

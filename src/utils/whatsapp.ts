@@ -1,4 +1,8 @@
-import type { MemberMonthlyStatus, MonthlySummary } from '../types/database';
+import type {
+  MemberMonthlyStatus,
+  MonthlyLoanSummary,
+  MonthlySummary,
+} from '../types/database';
 import {
   compareSerialNumbers,
   formatDate,
@@ -50,6 +54,9 @@ export interface ReminderTemplateParams {
   paidSoFar: number;
   remainingBalance: number;
   todayDate?: string;
+  loanDueAmount?: number;
+  loanInstallmentMonth?: number | null;
+  loanTotalMonths?: number | null;
 }
 
 export function buildReminderMessage(
@@ -58,12 +65,45 @@ export function buildReminderMessage(
 ): string {
   const activeTemplate = resolveReminderTemplate(template);
   const todayStr = params.todayDate ?? formatDate(new Date());
-  const balanceNote =
-    params.paidSoFar > 0
-      ? `ഇതുവരെ അടച്ചത്: ${formatINR(params.paidSoFar)} | ബാക്കി അടയ്ക്കാനുള്ളത്: ${formatINR(params.remainingBalance)}.`
-      : '';
+  const loanDue = Math.max(0, Number(params.loanDueAmount ?? 0));
+  const loanMonth = params.loanInstallmentMonth ?? null;
+  const subRemaining = Math.max(0, Number(params.remainingBalance ?? 0));
+  const hasLoanDue = loanDue > 0 && Boolean(loanMonth);
 
-  const populated = activeTemplate
+  const loanPhrase = hasLoanDue
+    ? `${loanMonth}-ാം മാസത്തെ വായ്പ തിരിച്ചടവ് (${formatINR(loanDue)})`
+    : '';
+
+  const paymentItemsPhrase =
+    subRemaining > 0 && hasLoanDue
+      ? `വരിസംഖ്യ (₹${params.minimumAmount}), ${loanPhrase}`
+      : hasLoanDue
+        ? loanPhrase
+        : `വരിസംഖ്യ (₹${params.minimumAmount})`;
+
+  const subBalancePart =
+    params.paidSoFar > 0 && subRemaining > 0
+      ? `ഇതുവരെ അടച്ചത്: ${formatINR(params.paidSoFar)} | ബാക്കി അടയ്ക്കാനുള്ളത്: ${formatINR(subRemaining)}.`
+      : '';
+  const loanNote = hasLoanDue
+    ? `${loanMonth}-ാം മാസത്തെ വായ്പ തിരിച്ചടവ് തുക: ${formatINR(loanDue)}.`
+    : '';
+  const balanceNote = subBalancePart;
+
+  let populated = activeTemplate;
+
+  if (hasLoanDue && populated.includes('വരിസംഖ്യ (₹{{minimum_amount}})')) {
+    populated = populated.replaceAll('വരിസംഖ്യ (₹{{minimum_amount}})', paymentItemsPhrase);
+  } else if (hasLoanDue && !populated.includes('{{loan_note}}')) {
+    const loanAddon = `\n\n${loanMonth}-ാം മാസത്തെ വായ്പ തിരിച്ചടവ് (${formatINR(loanDue)}) കൂടി അടച്ചു തീർക്കുക.`;
+    if (populated.includes('NB:')) {
+      populated = populated.replace('NB:', `${loanAddon.trim()}\n\nNB:`);
+    } else {
+      populated = `${populated}${loanAddon}`;
+    }
+  }
+
+  populated = populated
     .replaceAll('{{serial_number}}', params.serialNumber ?? '')
     .replaceAll('{{member_name}}', params.memberName)
     .replaceAll('{{today_date}}', todayStr)
@@ -72,6 +112,9 @@ export function buildReminderMessage(
     .replaceAll('{{deadline}}', params.deadline)
     .replaceAll('{{paid_so_far}}', formatINR(params.paidSoFar))
     .replaceAll('{{remaining_balance}}', formatINR(params.remainingBalance))
+    .replaceAll('{{loan_due}}', loanDue > 0 ? formatINR(loanDue) : '')
+    .replaceAll('{{loan_month}}', loanMonth ? String(loanMonth) : '')
+    .replaceAll('{{loan_note}}', loanNote)
     .replaceAll('{{balance_note}}', balanceNote);
 
   return populated.replace(/\n{3,}/g, '\n\n').trim();
@@ -97,11 +140,16 @@ export function buildCategoryMembersWhatsAppText(params: {
     .sort((a, b) => compareSerialNumbers(a.member.serial_number, b.member.serial_number));
 
   const lines = filtered.map((s) => {
-    const amountText = Number.isInteger(s.verifiedTotal)
+    const subAmountText = Number.isInteger(s.verifiedTotal)
       ? String(s.verifiedTotal)
       : s.verifiedTotal.toFixed(2);
+    const loanPaid = s.loanStatus?.paidInSelectedMonth ?? 0;
+    const loanAmountText =
+      loanPaid > 0
+        ? `+${Number.isInteger(loanPaid) ? String(loanPaid) : loanPaid.toFixed(2)}`
+        : '';
     const emoji = s.classification === 'paid' ? '✅' : '❌';
-    return `${s.member.serial_number}. ${s.member.full_name} ${amountText} ${emoji}`;
+    return `${s.member.serial_number}. ${s.member.full_name} ${subAmountText}${loanAmountText} ${emoji}`;
   });
 
   const body =
@@ -145,6 +193,7 @@ export function buildStatusText(params: {
   organisationName: string;
   monthLabel: string;
   summary: MonthlySummary;
+  loanSummary?: MonthlyLoanSummary | null;
   includeCollectedAmount?: boolean;
   generatedAt?: Date | null;
 }): string {
@@ -152,6 +201,7 @@ export function buildStatusText(params: {
     organisationName,
     monthLabel,
     summary,
+    loanSummary,
     includeCollectedAmount = false,
     generatedAt,
   } = params;
@@ -167,6 +217,13 @@ export function buildStatusText(params: {
     `Completion Rate: ${summary.completionPercentage}%`,
   ];
 
+  if (loanSummary && loanSummary.totalLoanMembers > 0) {
+    lines.push(
+      '',
+      `Loan Members: ${loanSummary.totalLoanMembers} (Paid: ${loanSummary.paidLoanMembersCount} | Pending: ${loanSummary.pendingLoanMembersCount})`
+    );
+  }
+
   if (includeCollectedAmount) {
     lines.push(
       '',
@@ -174,6 +231,11 @@ export function buildStatusText(params: {
       `• UPI: ${formatINR(summary.upiCollected)}`,
       `• Cash: ${formatINR(summary.cashCollected)}`
     );
+    if (loanSummary && loanSummary.totalLoanCollected > 0) {
+      lines.push(
+        `Loan Repayments Collected: ${formatINR(loanSummary.totalLoanCollected)} (UPI: ${formatINR(loanSummary.upiLoanCollected)} | Cash: ${formatINR(loanSummary.cashLoanCollected)})`
+      );
+    }
   }
 
   lines.push(
@@ -335,6 +397,7 @@ export async function downloadStatusReportImage(params: {
   subtitle: string;
   monthLabel: string;
   summary: MonthlySummary;
+  loanSummary?: MonthlyLoanSummary | null;
   includeCollectedAmount?: boolean;
   includeSubtitle?: boolean;
   generatedAt?: Date | null;
@@ -345,6 +408,7 @@ export async function downloadStatusReportImage(params: {
     subtitle,
     monthLabel,
     summary,
+    loanSummary,
     includeCollectedAmount = false,
     includeSubtitle = false,
     generatedAt,
@@ -413,17 +477,22 @@ export async function downloadStatusReportImage(params: {
     drawCard(ctx, 64, 306, 460, 240, theme.primaryCardBg, theme.primaryCardBorder);
     ctx.fillStyle = theme.primaryCardLabel;
     ctx.font = '600 24px Inter, sans-serif';
-    ctx.fillText('TOTAL COLLECTED', 96, 362);
+    ctx.fillText('TOTAL COLLECTED', 96, 360);
     ctx.fillStyle = theme.primaryCardValue;
-    ctx.font = 'bold 54px Inter, sans-serif';
-    ctx.fillText(formatINR(summary.totalCollected), 96, 434);
+    ctx.font = 'bold 52px Inter, sans-serif';
+    ctx.fillText(formatINR(summary.totalCollected), 96, 428);
     ctx.fillStyle = theme.primaryCardLabel;
-    ctx.font = '500 24px Inter, sans-serif';
+    ctx.font = '500 22px Inter, sans-serif';
     ctx.fillText(
       `UPI: ${formatINR(summary.upiCollected)}   |   Cash: ${formatINR(summary.cashCollected)}`,
       96,
-      498
+      loanSummary ? 482 : 498
     );
+    if (loanSummary) {
+      ctx.fillStyle = '#b45309';
+      ctx.font = 'bold 22px Inter, sans-serif';
+      ctx.fillText(`Loan Collected: ${formatINR(loanSummary.totalLoanCollected)}`, 96, 520);
+    }
   } else {
     drawCard(ctx, 64, 306, 460, 240, '#eff6ff', '#3b82f6');
     ctx.fillStyle = '#1e40af';
@@ -450,8 +519,14 @@ export async function downloadStatusReportImage(params: {
   ctx.font = 'bold 58px Inter, sans-serif';
   ctx.fillText(String(summary.totalActiveMembers), 588, 438);
   ctx.fillStyle = theme.secondaryCardLabel;
-  ctx.font = '500 24px Inter, sans-serif';
-  ctx.fillText(`Min. Contribution: ${formatINR(summary.minimumAmount)}`, 588, 498);
+  ctx.font = loanSummary ? 'bold 24px Inter, sans-serif' : '500 24px Inter, sans-serif';
+  ctx.fillText(
+    loanSummary
+      ? `Loan Members: ${loanSummary.totalLoanMembers}`
+      : `Min. Contribution: ${formatINR(summary.minimumAmount)}`,
+    588,
+    498
+  );
 
   // Paid Members Card (Green)
   drawCard(ctx, 64, 578, 460, 200, '#ecfdf5', '#10b981');
@@ -460,7 +535,12 @@ export async function downloadStatusReportImage(params: {
   ctx.fillText('PAID MEMBERS', 96, 634);
   ctx.fillStyle = '#047857';
   ctx.font = 'bold 60px Inter, sans-serif';
-  ctx.fillText(String(summary.paidMembersCount), 96, 718);
+  ctx.fillText(String(summary.paidMembersCount), 96, loanSummary ? 706 : 718);
+  if (loanSummary) {
+    ctx.fillStyle = '#065f46';
+    ctx.font = '600 22px Inter, sans-serif';
+    ctx.fillText(`Paid Loan Members: ${loanSummary.paidLoanMembersCount}`, 96, 750);
+  }
 
   // Pending Members Card (Red)
   drawCard(ctx, 556, 578, 460, 200, '#fef2f2', '#ef4444');
@@ -469,7 +549,12 @@ export async function downloadStatusReportImage(params: {
   ctx.fillText('PENDING MEMBERS', 588, 634);
   ctx.fillStyle = '#dc2626';
   ctx.font = 'bold 60px Inter, sans-serif';
-  ctx.fillText(String(summary.pendingMembersCount), 588, 718);
+  ctx.fillText(String(summary.pendingMembersCount), 588, loanSummary ? 706 : 718);
+  if (loanSummary) {
+    ctx.fillStyle = '#991b1b';
+    ctx.font = '600 22px Inter, sans-serif';
+    ctx.fillText(`Pending Loan Members: ${loanSummary.pendingLoanMembersCount}`, 588, 750);
+  }
 
   // Progress & Paid vs Pending Bar Card
   drawCard(ctx, 64, 814, 952, 290, '#ffffff', '#cbd5e1');

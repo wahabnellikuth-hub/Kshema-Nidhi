@@ -10,6 +10,7 @@ import {
   Upload,
   LogOut,
   Plus,
+  Coins,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { Organiser, OrganiserRole } from '../../types/database';
@@ -21,6 +22,7 @@ import { DEFAULT_REMINDER_TEMPLATE, resolveReminderTemplate } from '../../utils/
 export function SettingsView() {
   const {
     settings,
+    loanManagementEnabled,
     currentOrganiser,
     canEdit,
     isSuperAdmin,
@@ -198,6 +200,58 @@ export function SettingsView() {
 
       {section === 'org' && (
         <div className="space-y-4">
+          {/* App Preferences */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">App Preferences</h2>
+                  <p className="text-xs text-slate-500">
+                    Enable or hide optional community features across the website
+                  </p>
+                </div>
+              </div>
+              {!isSuperAdmin && (
+                <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full shrink-0">
+                  Super Admin only
+                </span>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-bold text-slate-900">
+                  Interest-Free Loan Management
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Show Add Loan in Members, Loan Record in Payments, and separate Loan stats in Dashboard, Daily Report &amp; Status generator.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={loanManagementEnabled}
+                aria-label="Toggle Interest-Free Loan Management"
+                disabled={!isSuperAdmin}
+                onClick={() =>
+                  void updateSettings({ loan_management_enabled: !loanManagementEnabled })
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
+                  loanManagementEnabled ? 'bg-amber-500' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                    loanManagementEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
           <form
             onSubmit={handleSaveSettings}
             className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 space-y-4 shadow-2xs"
@@ -319,7 +373,12 @@ export function SettingsView() {
                 Placeholders: <code>{'{{serial_number}}'}</code>, <code>{'{{member_name}}'}</code>,{' '}
                 <code>{'{{today_date}}'}</code>, <code>{'{{month_label}}'}</code>,{' '}
                 <code>{'{{minimum_amount}}'}</code>, <code>{'{{balance_note}}'}</code>,{' '}
-                <code>{'{{deadline}}'}</code>
+                <code>{'{{deadline}}'}</code>, <code>{'{{loan_note}}'}</code>,{' '}
+                <code>{'{{loan_month}}'}</code>, <code>{'{{loan_due}}'}</code>
+              </p>
+              <p className="text-[11px] text-amber-700 mt-0.5">
+                Note: When Loan Management is enabled, pending loan installments (e.g.{' '}
+                <code>7-ാം മാസത്തെ വായ്പ തിരിച്ചടവ്</code>) are automatically added for loan members even without editing this template.
               </p>
             </div>
 

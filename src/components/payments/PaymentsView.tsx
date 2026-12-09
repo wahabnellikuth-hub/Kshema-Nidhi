@@ -10,10 +10,12 @@ import {
   ListChecks,
   Copy,
   Check,
+  Coins,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { Member, Payment } from '../../types/database';
+import type { Member, MemberLoanMonthStatus, Payment } from '../../types/database';
 import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import {
   formatDate,
   formatDateTime,
@@ -25,6 +27,8 @@ import { getMonthLabel } from '../../utils/periods';
 import { buildCategoryMembersWhatsAppText } from '../../utils/whatsapp';
 import { MonthSelector } from '../common/MonthSelector';
 import { MonthlyReportsPanel } from '../reports/MonthlyReportsPanel';
+import { LoanDetailsModal } from '../loans/LoanDetailsModal';
+import { RecordLoanPaymentModal } from '../loans/RecordLoanPaymentModal';
 
 interface PaymentsViewProps {
   onRecordPayment: (member: Member) => void;
@@ -40,11 +44,15 @@ export function PaymentsView({
   const {
     members,
     payments,
+    memberLoans,
+    loanPayments,
+    monthlyPeriods,
     selectedPeriod,
     selectedPeriodKey,
     selectedYear,
     selectedMonth,
     settings,
+    loanManagementEnabled,
     canEdit,
     verifyPayment,
     showToast,
@@ -54,6 +62,11 @@ export function PaymentsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'partial' | 'paid' | 'inactive'>('all');
   const [copiedCategory, setCopiedCategory] = useState<'paid' | 'pending' | 'all' | null>(null);
+  const [viewingLoanMember, setViewingLoanMember] = useState<Member | null>(null);
+  const [recordingLoanState, setRecordingLoanState] = useState<{
+    member: Member;
+    loanStatus: MemberLoanMonthStatus;
+  } | null>(null);
 
   const minimumAmount = Number(
     selectedPeriod?.minimum_amount ?? settings.default_minimum_contribution ?? 200
@@ -70,18 +83,45 @@ export function PaymentsView({
     return map;
   }, [members]);
 
+  const loanStatusMap = useMemo(() => {
+    if (!loanManagementEnabled) return undefined;
+    return buildMemberLoanStatusMap({
+      members,
+      loans: memberLoans,
+      allLoanPayments: loanPayments,
+      monthlyPeriods,
+      selectedYear,
+      selectedMonth,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [
+    loanManagementEnabled,
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    selectedMonth,
+    selectedPeriod?.id,
+    selectedYear,
+  ]);
+
   const statuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
-    [members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(members, periodPayments, {
-        period_key: selectedPeriodKey,
-        minimum_amount: minimumAmount,
-      }),
-    [members, minimumAmount, periodPayments, selectedPeriodKey]
+      computeMonthlySummary(
+        members,
+        periodPayments,
+        {
+          period_key: selectedPeriodKey,
+          minimum_amount: minimumAmount,
+        },
+        loanStatusMap
+      ),
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthLabel = getMonthLabel(selectedYear, selectedMonth);
@@ -410,6 +450,7 @@ export function PaymentsView({
                   isPartial,
                   instalmentCount,
                   payments: memberMonthTxs,
+                  loanStatus,
                 } = status;
 
                 const verifiedTxs = memberMonthTxs.filter(
@@ -433,12 +474,15 @@ export function PaymentsView({
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-red-100 text-red-700';
 
+                const hasVisibleLoan = Boolean(loanManagementEnabled && loanStatus);
                 const cardStyle =
                   classification === 'paid'
-                    ? 'bg-emerald-50/75 border-emerald-200'
+                    ? `bg-emerald-50/75 border-emerald-200 ${hasVisibleLoan ? 'ring-1 ring-amber-300/70' : ''}`
                     : classification === 'inactive'
                       ? 'bg-slate-50 border-slate-200'
-                      : 'bg-rose-50/65 border-rose-200';
+                      : hasVisibleLoan
+                        ? 'bg-amber-50/45 border-amber-300'
+                        : 'bg-rose-50/65 border-rose-200';
 
                 return (
                   <div
@@ -462,6 +506,21 @@ export function PaymentsView({
                                 ? 'PARTIAL'
                                 : 'PENDING'}
                         </span>
+                        {hasVisibleLoan && loanStatus && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingLoanMember(member)}
+                            className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
+                            title="View loan repayment months & balance"
+                          >
+                            <Coins className="w-3 h-3 text-amber-700" />
+                            {loanStatus.installmentNumberInSelectedMonth
+                              ? `Loan M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months}`
+                              : loanStatus.isLoanFullyPaid
+                                ? 'Loan Paid'
+                                : 'Loan'}
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-600">
@@ -474,12 +533,23 @@ export function PaymentsView({
                             <span className="text-slate-400"> ({instalmentCount} instalments)</span>
                           )}
                         </span>
-                        {classification === 'pending' && (
+                        {classification === 'pending' && remainingBalance > 0 && (
                           <span>
-                            Remaining:{' '}
+                            Sub Bal:{' '}
                             <strong className="text-red-600 tabular-nums">
                               {formatINR(remainingBalance)}
                             </strong>
+                          </span>
+                        )}
+                        {hasVisibleLoan && loanStatus && (
+                          <span className="font-semibold text-amber-800 tabular-nums">
+                            {loanStatus.isLoanFullyPaid
+                              ? 'Loan Settled'
+                              : loanStatus.isMonthLoanPaid
+                                ? `Loan M${loanStatus.installmentNumberInSelectedMonth ?? '-'}: ${formatINR(loanStatus.paidInSelectedMonth)} paid`
+                                : loanStatus.isDueInSelectedMonth
+                                  ? `Loan M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months} due: ${formatINR(loanStatus.remainingInSelectedMonth)}`
+                                  : `Loan Bal: ${formatINR(loanStatus.remainingLoanBalance)}`}
                           </span>
                         )}
                         {classification === 'paid' && latestPaidDate && (
@@ -496,7 +566,7 @@ export function PaymentsView({
                     </div>
 
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => onViewHistory(member)}
@@ -508,7 +578,7 @@ export function PaymentsView({
 
                       {canEdit &&
                         member.is_active &&
-                        classification !== 'paid' &&
+                        verifiedTotal < minimumAmount &&
                         selectedPeriod?.status !== 'closed' && (
                           <button
                             type="button"
@@ -517,6 +587,23 @@ export function PaymentsView({
                           >
                             <IndianRupee className="w-3.5 h-3.5" />
                             Record Payment
+                          </button>
+                        )}
+
+                      {canEdit &&
+                        hasVisibleLoan &&
+                        loanStatus &&
+                        member.is_active &&
+                        loanStatus.isDueInSelectedMonth &&
+                        !loanStatus.isMonthLoanPaid &&
+                        selectedPeriod?.status !== 'closed' && (
+                          <button
+                            type="button"
+                            onClick={() => setRecordingLoanState({ member, loanStatus })}
+                            className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                          >
+                            <Coins className="w-3.5 h-3.5" />
+                            Loan Record
                           </button>
                         )}
                       </div>
@@ -533,6 +620,23 @@ export function PaymentsView({
           )}
         </div>
       )}
+
+      <LoanDetailsModal
+        isOpen={Boolean(viewingLoanMember)}
+        onClose={() => setViewingLoanMember(null)}
+        member={viewingLoanMember}
+        loanStatus={viewingLoanMember ? loanStatusMap?.get(viewingLoanMember.id) ?? null : null}
+        onRecordLoanInstallment={(targetMember, targetLoanStatus) =>
+          setRecordingLoanState({ member: targetMember, loanStatus: targetLoanStatus })
+        }
+      />
+
+      <RecordLoanPaymentModal
+        isOpen={Boolean(recordingLoanState)}
+        onClose={() => setRecordingLoanState(null)}
+        member={recordingLoanState?.member ?? null}
+        loanStatus={recordingLoanState?.loanStatus ?? null}
+      />
     </div>
   );
 }

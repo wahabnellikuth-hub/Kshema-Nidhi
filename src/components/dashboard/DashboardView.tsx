@@ -12,6 +12,7 @@ import {
   Banknote,
   Copy,
   Check,
+  Coins,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -19,6 +20,11 @@ import {
   computeMemberMonthlyStatuses,
   computeMonthlySummary,
 } from '../../utils/calculations';
+import {
+  buildMemberLoanStatusMap,
+  computeDailyLoanReport,
+  computeMonthlyLoanSummary,
+} from '../../utils/loanCalculations';
 import { formatDate, formatINR, toLocalDateKey } from '../../utils/formatters';
 import { getMonthLabel } from '../../utils/periods';
 import { buildCategoryMembersWhatsAppText } from '../../utils/whatsapp';
@@ -42,10 +48,14 @@ export function DashboardView({
     settings,
     members,
     payments,
+    memberLoans,
+    loanPayments,
+    monthlyPeriods,
     selectedPeriod,
     selectedPeriodKey,
     selectedYear,
     selectedMonth,
+    loanManagementEnabled,
     canEdit,
     showToast,
   } = useApp();
@@ -63,19 +73,60 @@ export function DashboardView({
     return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
   }, [payments, selectedPeriod]);
 
+  const loanStatusMap = useMemo(() => {
+    if (!loanManagementEnabled) return undefined;
+    return buildMemberLoanStatusMap({
+      members,
+      loans: memberLoans,
+      allLoanPayments: loanPayments,
+      monthlyPeriods,
+      selectedYear,
+      selectedMonth,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [
+    loanManagementEnabled,
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    selectedMonth,
+    selectedPeriod?.id,
+    selectedYear,
+  ]);
+
   const memberStatuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
-    [members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(members, periodPayments, {
-        period_key: selectedPeriodKey,
-        minimum_amount: minimumAmount,
-      }),
-    [members, minimumAmount, periodPayments, selectedPeriodKey]
+      computeMonthlySummary(
+        members,
+        periodPayments,
+        {
+          period_key: selectedPeriodKey,
+          minimum_amount: minimumAmount,
+        },
+        loanStatusMap
+      ),
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
+
+  const monthlyLoanSummary = useMemo(() => {
+    if (!loanManagementEnabled || !loanStatusMap) return null;
+    return computeMonthlyLoanSummary({
+      loanStatusMap,
+      allLoanPayments: loanPayments,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [loanManagementEnabled, loanPayments, loanStatusMap, selectedPeriod?.id]);
+
+  const dailyLoanReport = useMemo(() => {
+    if (!loanManagementEnabled) return null;
+    return computeDailyLoanReport(selectedDateKey, loanPayments, members);
+  }, [loanManagementEnabled, loanPayments, members, selectedDateKey]);
 
   const handleCopyMemberList = async (category: 'paid' | 'pending' | 'all') => {
     const text = buildCategoryMembersWhatsAppText({
@@ -174,6 +225,15 @@ export function DashboardView({
               {formatINR(summary.cashCollected)}
             </span>
           </div>
+          {loanManagementEnabled && monthlyLoanSummary && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/15 flex items-center justify-between gap-1 text-[10px] sm:text-xs font-bold text-amber-200 tabular-nums">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Coins className="w-3 h-3 shrink-0" />
+                Loan Collected
+              </span>
+              <span>{formatINR(monthlyLoanSummary.totalLoanCollected)}</span>
+            </div>
+          )}
         </div>
 
         {/* D. Total Active Members (Indigo/Slate) */}
@@ -219,9 +279,11 @@ export function DashboardView({
             {summary.totalActiveMembers}
           </div>
           <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-slate-100 text-[10px] sm:text-xs font-medium text-slate-500 truncate">
-            {summary.inactiveMembersCount > 0
-              ? `${summary.inactiveMembersCount} inactive excluded`
-              : 'Active members'}
+            {loanManagementEnabled && monthlyLoanSummary
+              ? `Loan Members: ${monthlyLoanSummary.totalLoanMembers}`
+              : summary.inactiveMembersCount > 0
+                ? `${summary.inactiveMembersCount} inactive excluded`
+                : 'Active members'}
           </p>
         </div>
 
@@ -269,7 +331,9 @@ export function DashboardView({
             {summary.paidMembersCount}
           </div>
           <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 text-[10px] sm:text-xs font-medium text-blue-100 truncate">
-            Min {formatINR(minimumAmount)}+ paid
+            {loanManagementEnabled && monthlyLoanSummary
+              ? `Paid Loan Members: ${monthlyLoanSummary.paidLoanMembersCount}`
+              : `Min ${formatINR(minimumAmount)}+ paid`}
           </p>
         </div>
 
@@ -317,9 +381,11 @@ export function DashboardView({
             {summary.pendingMembersCount}
           </div>
           <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 text-[10px] sm:text-xs font-medium text-red-100 truncate">
-            {summary.partialMembersCount > 0
-              ? `${summary.partialMembersCount} partial payer(s)`
-              : `Below ${formatINR(minimumAmount)}`}
+            {loanManagementEnabled && monthlyLoanSummary
+              ? `Pending Loan Members: ${monthlyLoanSummary.pendingLoanMembersCount}`
+              : summary.partialMembersCount > 0
+                ? `${summary.partialMembersCount} partial payer(s)`
+                : `Below ${formatINR(minimumAmount)}`}
           </p>
         </div>
       </section>
@@ -360,6 +426,17 @@ export function DashboardView({
               {summary.pendingMembersCount}
             </span>
           )}
+          {loanManagementEnabled &&
+            monthlyLoanSummary &&
+            monthlyLoanSummary.pendingLoanMembersCount > 0 && (
+              <span
+                className="px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 text-[10px] sm:text-xs font-extrabold tabular-nums inline-flex items-center gap-0.5"
+                title="Pending loan members"
+              >
+                <Coins className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                {monthlyLoanSummary.pendingLoanMembersCount}
+              </span>
+            )}
         </button>
 
         <button
@@ -434,6 +511,27 @@ export function DashboardView({
           </div>
         </div>
 
+        {loanManagementEnabled && dailyLoanReport && (
+          <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="inline-flex items-center gap-1.5 font-bold text-amber-900">
+              <Coins className="w-4 h-4 text-amber-700" />
+              Day Loan Collection (Separate)
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-bold text-amber-900 tabular-nums">
+              <span>{formatINR(dailyLoanReport.totalLoanCollected)}</span>
+              <span className="text-amber-700 font-semibold">
+                • {dailyLoanReport.payingLoanMembersCount} member(s)
+              </span>
+              <span className="text-slate-600 font-medium">
+                UPI {formatINR(dailyLoanReport.upiLoanCollected)}
+              </span>
+              <span className="text-slate-600 font-medium">
+                Cash {formatINR(dailyLoanReport.cashLoanCollected)}
+              </span>
+            </div>
+          </div>
+        )}
+
         {!canEdit && (
           <p className="text-[11px] text-slate-400">
             Viewer access: read-only financial summary.
@@ -445,6 +543,7 @@ export function DashboardView({
         isOpen={dailyModalOpen}
         onClose={() => setDailyModalOpen(false)}
         report={dailyReport}
+        loanReport={dailyLoanReport}
       />
     </div>
   );
