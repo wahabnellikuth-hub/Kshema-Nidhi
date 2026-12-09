@@ -156,6 +156,18 @@ interface AppContextValue {
     is_active: boolean;
   }) => Promise<boolean>;
   setPeriodStatus: (periodId: string, status: 'open' | 'closed', notes?: string) => Promise<boolean>;
+  wipeRecordsAndMembers: (input: {
+    mode: 'full' | 'selective';
+    pin: string;
+    categories?: {
+      payments?: boolean;
+      loans?: boolean;
+      members?: boolean;
+      logs?: boolean;
+    };
+    periodId?: string | null;
+    memberIds?: string[];
+  }) => Promise<boolean>;
 }
 
 const DEFAULT_SETTINGS: OrganisationSettings = {
@@ -1426,6 +1438,220 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [canEdit, currentOrganiser, monthlyPeriods, refreshAllData, showToast, writeActivityLog]
   );
 
+  const wipeRecordsAndMembers = useCallback(
+    async (input: {
+      mode: 'full' | 'selective';
+      pin: string;
+      categories?: {
+        payments?: boolean;
+        loans?: boolean;
+        members?: boolean;
+        logs?: boolean;
+      };
+      periodId?: string | null;
+      memberIds?: string[];
+    }) => {
+      if (!supabase || !isSuperAdmin || !currentOrganiser) {
+        showToast('error', 'Only Super Admin can permanently delete records or members.');
+        return false;
+      }
+      if (input.pin.trim() !== '1234') {
+        showToast('error', 'Incorrect unlock PIN. Enter 1234 to proceed.');
+        return false;
+      }
+
+      const client = supabase;
+      const deleteInChunks = async (
+        table: 'loan_payments' | 'member_loans' | 'payments' | 'reminder_logs' | 'activity_logs' | 'members',
+        ids: string[],
+        optionalTable = false
+      ): Promise<number | null> => {
+        if (ids.length === 0) return 0;
+        let deletedTotal = 0;
+        for (let i = 0; i < ids.length; i += 200) {
+          const chunk = ids.slice(i, i + 200);
+          const { data, error } = await client.from(table).delete().in('id', chunk).select('id');
+          if (error) {
+            if (optionalTable && error.code === '42P01') {
+              return 0;
+            }
+            if (error.code === '42501') {
+              showToast(
+                'error',
+                'Delete blocked by Supabase RLS. Run the updated supabase/schema.sql in Supabase SQL Editor first.'
+              );
+            } else {
+              showToast('error', `Failed deleting from ${table}: ${error.message}`);
+            }
+            return null;
+          }
+          deletedTotal += data?.length ?? 0;
+        }
+        if (deletedTotal === 0) {
+          showToast(
+            'error',
+            `No rows deleted in ${table}. Please run the updated supabase/schema.sql in Supabase SQL Editor to enable Super Admin delete policies.`
+          );
+          return null;
+        }
+        return deletedTotal;
+      };
+
+      const isFull = input.mode === 'full';
+      const periodId = !isFull ? (input.periodId ?? null) : null;
+      const cats = input.categories ?? {};
+      const selectedMemberIds = !isFull && input.memberIds?.length ? new Set(input.memberIds) : null;
+
+      let loanPaymentIds: string[] = [];
+      let loanIds: string[] = [];
+      let paymentIds: string[] = [];
+      let reminderIds: string[] = [];
+      let activityLogIds: string[] = [];
+      let memberIdsToDelete: string[] = [];
+
+      if (isFull) {
+        loanPaymentIds = loanPayments.map((lp) => lp.id);
+        loanIds = memberLoans.map((l) => l.id);
+        paymentIds = payments.map((p) => p.id);
+        reminderIds = reminderLogs.map((r) => r.id);
+        activityLogIds = activityLogs.map((a) => a.id);
+        memberIdsToDelete = members.map((m) => m.id);
+      } else if (selectedMemberIds) {
+        const deletingMembers = Boolean(cats.members);
+        const deletingLoans = Boolean(cats.loans) || deletingMembers;
+        const deletingPayments = Boolean(cats.payments) || deletingMembers;
+        const deletingLogs = Boolean(cats.logs) || deletingMembers;
+
+        if (deletingMembers) {
+          memberIdsToDelete = [...selectedMemberIds];
+        }
+        if (deletingLoans) {
+          if (!periodId || deletingMembers) {
+            loanIds = memberLoans
+              .filter((l) => selectedMemberIds.has(l.member_id))
+              .map((l) => l.id);
+            const loanIdSet = new Set(loanIds);
+            loanPaymentIds = loanPayments
+              .filter((lp) => selectedMemberIds.has(lp.member_id) || loanIdSet.has(lp.loan_id))
+              .map((lp) => lp.id);
+          } else {
+            loanPaymentIds = loanPayments
+              .filter(
+                (lp) => selectedMemberIds.has(lp.member_id) && lp.monthly_period_id === periodId
+              )
+              .map((lp) => lp.id);
+          }
+        }
+        if (deletingPayments) {
+          paymentIds = payments
+            .filter(
+              (p) =>
+                selectedMemberIds.has(p.member_id) &&
+                (deletingMembers || !periodId || p.monthly_period_id === periodId)
+            )
+            .map((p) => p.id);
+        }
+        if (deletingLogs) {
+          reminderIds = reminderLogs
+            .filter(
+              (r) =>
+                selectedMemberIds.has(r.member_id) &&
+                (deletingMembers || !periodId || r.monthly_period_id === periodId)
+            )
+            .map((r) => r.id);
+        }
+      } else {
+        const deletingMembers = Boolean(cats.members && !periodId);
+        const deletingLoans = Boolean(cats.loans) || deletingMembers;
+        const deletingPayments = Boolean(cats.payments) || deletingMembers;
+        const deletingLogs = Boolean(cats.logs);
+
+        if (deletingMembers) {
+          memberIdsToDelete = members.map((m) => m.id);
+        }
+        if (deletingLoans) {
+          loanPaymentIds = loanPayments
+            .filter((lp) => deletingMembers || !periodId || lp.monthly_period_id === periodId)
+            .map((lp) => lp.id);
+          if (!periodId || deletingMembers) {
+            loanIds = memberLoans.map((l) => l.id);
+          }
+        }
+        if (deletingPayments) {
+          paymentIds = payments
+            .filter((p) => deletingMembers || !periodId || p.monthly_period_id === periodId)
+            .map((p) => p.id);
+        }
+        if (deletingLogs) {
+          reminderIds = reminderLogs
+            .filter((r) => !periodId || r.monthly_period_id === periodId)
+            .map((r) => r.id);
+          if (!periodId) {
+            activityLogIds = activityLogs.map((a) => a.id);
+          }
+        }
+      }
+
+      const totalTargeted =
+        loanPaymentIds.length +
+        loanIds.length +
+        paymentIds.length +
+        reminderIds.length +
+        activityLogIds.length +
+        memberIdsToDelete.length;
+
+      if (totalTargeted === 0) {
+        showToast('info', 'No matching records or members selected to delete.');
+        return false;
+      }
+
+      const delLoanPayments = await deleteInChunks('loan_payments', loanPaymentIds, true);
+      if (delLoanPayments === null) return false;
+
+      const delLoans = await deleteInChunks('member_loans', loanIds, true);
+      if (delLoans === null) return false;
+
+      const delPayments = await deleteInChunks('payments', paymentIds);
+      if (delPayments === null) return false;
+
+      const delReminders = await deleteInChunks('reminder_logs', reminderIds);
+      if (delReminders === null) return false;
+
+      const delLogs = await deleteInChunks('activity_logs', activityLogIds);
+      if (delLogs === null) return false;
+
+      const delMembers = await deleteInChunks('members', memberIdsToDelete);
+      if (delMembers === null) return false;
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: isFull ? 'full_data_reset' : 'selective_data_delete',
+        entity_type: 'system',
+        summary: `${isFull ? 'Full wipe' : 'Selective delete'}: ${delMembers} member(s), ${delPayments} payment(s), ${delLoans} loan(s), ${delLoanPayments} loan payment(s)`,
+      });
+
+      await refreshAllData();
+      showToast(
+        'success',
+        `Deleted ${delMembers} member(s), ${delPayments} payment(s), ${delLoans} loan(s), ${delLoanPayments} loan repayment(s).`
+      );
+      return true;
+    },
+    [
+      activityLogs,
+      currentOrganiser,
+      isSuperAdmin,
+      loanPayments,
+      memberLoans,
+      members,
+      payments,
+      refreshAllData,
+      reminderLogs,
+      showToast,
+      writeActivityLog,
+    ]
+  );
+
   const value: AppContextValue = {
     isConfigured: isSupabaseConfigured,
     authLoading,
@@ -1479,6 +1705,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     uploadBrandingImage,
     addOrUpdateOrganiser,
     setPeriodStatus,
+    wipeRecordsAndMembers,
   };
 
   return (

@@ -18,6 +18,7 @@ import { formatDateTime } from '../../utils/formatters';
 import { exportFullBackupJSON, exportMembersToExcel } from '../../utils/exports';
 import { getMonthLabel } from '../../utils/periods';
 import { DEFAULT_REMINDER_TEMPLATE, resolveReminderTemplate } from '../../utils/whatsapp';
+import { DataResetSection } from './DataResetSection';
 
 export function SettingsView() {
   const {
@@ -250,6 +251,8 @@ export function SettingsView() {
                 />
               </button>
             </div>
+
+            <DataResetSection />
           </div>
 
           <form

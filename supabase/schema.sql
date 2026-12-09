@@ -405,7 +405,13 @@ create policy "Organisers and admins can update/verify/reverse payments"
   using (private.current_organiser_role() in ('super_admin', 'organiser'))
   with check (private.current_organiser_role() in ('super_admin', 'organiser'));
 
--- ACTIVITY LOGS (Append-only for active team, readable by active team)
+drop policy if exists "Super admins can delete payments" on public.payments;
+create policy "Super admins can delete payments"
+  on public.payments for delete
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin');
+
+-- ACTIVITY LOGS (Append-only for active team; only super admins can purge during reset)
 drop policy if exists "Active team can view activity logs" on public.activity_logs;
 create policy "Active team can view activity logs"
   on public.activity_logs for select
@@ -417,6 +423,12 @@ create policy "Organisers and admins can insert activity logs"
   on public.activity_logs for insert
   to authenticated
   with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Super admins can delete activity logs" on public.activity_logs;
+create policy "Super admins can delete activity logs"
+  on public.activity_logs for delete
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin');
 
 -- REMINDER LOGS
 drop policy if exists "Active team can view reminder logs" on public.reminder_logs;
@@ -430,6 +442,12 @@ create policy "Organisers and admins can insert reminder logs"
   on public.reminder_logs for insert
   to authenticated
   with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Super admins can delete reminder logs" on public.reminder_logs;
+create policy "Super admins can delete reminder logs"
+  on public.reminder_logs for delete
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin');
 
 -- ORGANISATION SETTINGS
 drop policy if exists "Active team can view settings" on public.organisation_settings;
@@ -532,6 +550,12 @@ create policy "Organisers and admins can update loans"
   using (private.current_organiser_role() in ('super_admin', 'organiser'))
   with check (private.current_organiser_role() in ('super_admin', 'organiser'));
 
+drop policy if exists "Super admins can delete loans" on public.member_loans;
+create policy "Super admins can delete loans"
+  on public.member_loans for delete
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin');
+
 drop policy if exists "Active team can view loan payments" on public.loan_payments;
 create policy "Active team can view loan payments"
   on public.loan_payments for select
@@ -550,6 +574,12 @@ create policy "Organisers and admins can update/reverse loan payments"
   to authenticated
   using (private.current_organiser_role() in ('super_admin', 'organiser'))
   with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Super admins can delete loan payments" on public.loan_payments;
+create policy "Super admins can delete loan payments"
+  on public.loan_payments for delete
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin');
 
 -- Explicit role grants for Supabase Data API (RLS enforces row access)
 grant usage on schema public to anon, authenticated;
