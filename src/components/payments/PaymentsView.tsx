@@ -506,20 +506,19 @@ export function PaymentsView({
                         History
                       </button>
 
-                      {canEdit && member.is_active && selectedPeriod?.status !== 'closed' && (
-                        <button
-                          type="button"
-                          onClick={() => onRecordPayment(member)}
-                          className={`px-3.5 py-2 rounded-xl text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs ${
-                            classification === 'paid'
-                              ? 'bg-emerald-600 hover:bg-emerald-700'
-                              : 'bg-blue-600 hover:bg-blue-700'
-                          }`}
-                        >
-                          <IndianRupee className="w-3.5 h-3.5" />
-                          Record Payment
-                        </button>
-                      )}
+                      {canEdit &&
+                        member.is_active &&
+                        classification !== 'paid' &&
+                        selectedPeriod?.status !== 'closed' && (
+                          <button
+                            type="button"
+                            onClick={() => onRecordPayment(member)}
+                            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                          >
+                            <IndianRupee className="w-3.5 h-3.5" />
+                            Record Payment
+                          </button>
+                        )}
                       </div>
                       {shortOrganisers && (
                         <span className="text-[10px] font-medium text-slate-400 leading-none">

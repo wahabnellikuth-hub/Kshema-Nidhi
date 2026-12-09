@@ -88,7 +88,7 @@ export function MemberHistoryModal({
               className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
-              Record Payment
+              Add Extra / Record Payment
             </button>
           )}
         </div>

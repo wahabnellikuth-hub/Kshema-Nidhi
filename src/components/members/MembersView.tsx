@@ -329,16 +329,18 @@ export function MembersView({
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
 
-                        {member.is_active && selectedPeriod?.status !== 'closed' && (
-                          <button
-                            type="button"
-                            onClick={() => onRecordPaymentForMember(member)}
-                            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1"
-                          >
-                            <IndianRupee className="w-3.5 h-3.5" />
-                            Pay
-                          </button>
-                        )}
+                        {member.is_active &&
+                          classification !== 'paid' &&
+                          selectedPeriod?.status !== 'closed' && (
+                            <button
+                              type="button"
+                              onClick={() => onRecordPaymentForMember(member)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <IndianRupee className="w-3.5 h-3.5" />
+                              Pay
+                            </button>
+                          )}
                       </>
                     )}
                   </div>
