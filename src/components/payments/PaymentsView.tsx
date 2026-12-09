@@ -60,7 +60,9 @@ export function PaymentsView({
 
   const [subTab, setSubTab] = useState<'tracking' | 'transactions' | 'reports'>('tracking');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'partial' | 'paid' | 'inactive'>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'pending' | 'partial' | 'paid' | 'inactive' | 'loan' | 'loan_due'
+  >('all');
   const [copiedCategory, setCopiedCategory] = useState<'paid' | 'pending' | 'all' | null>(null);
   const [viewingLoanMember, setViewingLoanMember] = useState<Member | null>(null);
   const [recordingLoanState, setRecordingLoanState] = useState<{
@@ -84,7 +86,7 @@ export function PaymentsView({
   }, [members]);
 
   const loanStatusMap = useMemo(() => {
-    if (!loanManagementEnabled) return undefined;
+    if (memberLoans.length === 0) return undefined;
     return buildMemberLoanStatusMap({
       members,
       loans: memberLoans,
@@ -95,7 +97,6 @@ export function PaymentsView({
       selectedPeriodId: selectedPeriod?.id ?? null,
     });
   }, [
-    loanManagementEnabled,
     loanPayments,
     memberLoans,
     members,
@@ -106,8 +107,14 @@ export function PaymentsView({
   ]);
 
   const statuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
-    [loanStatusMap, members, minimumAmount, periodPayments]
+    () =>
+      computeMemberMonthlyStatuses(
+        members,
+        periodPayments,
+        minimumAmount,
+        loanManagementEnabled ? loanStatusMap : undefined
+      ),
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
@@ -119,18 +126,24 @@ export function PaymentsView({
           period_key: selectedPeriodKey,
           minimum_amount: minimumAmount,
         },
-        loanStatusMap
+        loanManagementEnabled ? loanStatusMap : undefined
       ),
-    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthLabel = getMonthLabel(selectedYear, selectedMonth);
 
   const handleCopyList = async (category: 'paid' | 'pending' | 'all') => {
+    const statusesForWhatsApp = loanStatusMap
+      ? statuses.map((s) => ({
+          ...s,
+          loanStatus: s.loanStatus ?? loanStatusMap.get(s.member.id) ?? null,
+        }))
+      : statuses;
     const text = buildCategoryMembersWhatsAppText({
       category,
       monthLabel,
-      statuses,
+      statuses: statusesForWhatsApp,
       totalActiveMembers: summary.totalActiveMembers,
     });
     try {
@@ -153,6 +166,19 @@ export function PaymentsView({
     [periodPayments]
   );
 
+  const loanMembersCount = useMemo(
+    () => statuses.filter((s) => Boolean(s.loanStatus)).length,
+    [statuses]
+  );
+
+  const loanDueCount = useMemo(
+    () =>
+      statuses.filter((s) =>
+        Boolean(s.loanStatus && s.loanStatus.isDueInSelectedMonth && !s.loanStatus.isMonthLoanPaid)
+      ).length,
+    [statuses]
+  );
+
   const filteredStatuses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qDigits = normalizeMobileNumber(searchQuery);
@@ -162,6 +188,13 @@ export function PaymentsView({
       if (statusFilter === 'partial' && !s.isPartial) return false;
       if (statusFilter === 'paid' && s.classification !== 'paid') return false;
       if (statusFilter === 'inactive' && s.classification !== 'inactive') return false;
+      if (statusFilter === 'loan' && !s.loanStatus) return false;
+      if (
+        statusFilter === 'loan_due' &&
+        (!s.loanStatus || !s.loanStatus.isDueInSelectedMonth || s.loanStatus.isMonthLoanPaid)
+      ) {
+        return false;
+      }
 
       if (!q) return true;
       return (
@@ -394,23 +427,31 @@ export function PaymentsView({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'pending', label: `Pending (${summary.pendingMembersCount})` },
-                    { id: 'partial', label: `Partial (${summary.partialMembersCount})` },
-                    { id: 'paid', label: `Paid (${summary.paidMembersCount})` },
-                    { id: 'inactive', label: `Inactive (${summary.inactiveMembersCount})` },
-                  ] as const
-                ).map((chip) => (
+                {[
+                  { id: 'all' as const, label: 'All', isLoan: false },
+                  { id: 'pending' as const, label: `Pending (${summary.pendingMembersCount})`, isLoan: false },
+                  { id: 'partial' as const, label: `Partial (${summary.partialMembersCount})`, isLoan: false },
+                  { id: 'paid' as const, label: `Paid (${summary.paidMembersCount})`, isLoan: false },
+                  { id: 'inactive' as const, label: `Inactive (${summary.inactiveMembersCount})`, isLoan: false },
+                  ...(loanManagementEnabled
+                    ? [
+                        { id: 'loan' as const, label: `Loan (${loanMembersCount})`, isLoan: true },
+                        { id: 'loan_due' as const, label: `Loan Due (${loanDueCount})`, isLoan: true },
+                      ]
+                    : []),
+                ].map((chip) => (
                   <button
                     key={chip.id}
                     type="button"
                     onClick={() => setStatusFilter(chip.id)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                       statusFilter === chip.id
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? chip.isLoan
+                          ? 'bg-amber-400 text-slate-950 font-bold'
+                          : 'bg-slate-900 text-white'
+                        : chip.isLoan
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-bold'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     {chip.label}
@@ -474,7 +515,8 @@ export function PaymentsView({
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-red-100 text-red-700';
 
-                const hasVisibleLoan = Boolean(loanManagementEnabled && loanStatus);
+                const activeLoanStatus = loanStatus ?? loanStatusMap?.get(member.id) ?? null;
+                const hasVisibleLoan = Boolean(activeLoanStatus);
                 const cardStyle =
                   classification === 'paid'
                     ? `bg-emerald-50/75 border-emerald-200 ${hasVisibleLoan ? 'ring-1 ring-amber-300/70' : ''}`
@@ -506,19 +548,19 @@ export function PaymentsView({
                                 ? 'PARTIAL'
                                 : 'PENDING'}
                         </span>
-                        {hasVisibleLoan && loanStatus && (
+                        {hasVisibleLoan && activeLoanStatus && (
                           <button
                             type="button"
                             onClick={() => setViewingLoanMember(member)}
-                            className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
-                            title="View loan repayment months & balance"
+                            className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1 tabular-nums"
+                            title={`Loan pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} months`}
                           >
                             <Coins className="w-3 h-3 text-amber-700" />
-                            {loanStatus.installmentNumberInSelectedMonth
-                              ? `Loan M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months}`
-                              : loanStatus.isLoanFullyPaid
-                                ? 'Loan Paid'
-                                : 'Loan'}
+                            {activeLoanStatus.isLoanFullyPaid
+                              ? 'Loan Paid'
+                              : loanManagementEnabled && activeLoanStatus.installmentNumberInSelectedMonth
+                                ? `Loan M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months}`
+                                : `Loan ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months}`}
                           </button>
                         )}
                       </div>
@@ -541,15 +583,17 @@ export function PaymentsView({
                             </strong>
                           </span>
                         )}
-                        {hasVisibleLoan && loanStatus && (
+                        {hasVisibleLoan && activeLoanStatus && (
                           <span className="font-semibold text-amber-800 tabular-nums">
-                            {loanStatus.isLoanFullyPaid
+                            {activeLoanStatus.isLoanFullyPaid
                               ? 'Loan Settled'
-                              : loanStatus.isMonthLoanPaid
-                                ? `Loan M${loanStatus.installmentNumberInSelectedMonth ?? '-'}: ${formatINR(loanStatus.paidInSelectedMonth)} paid`
-                                : loanStatus.isDueInSelectedMonth
-                                  ? `Loan M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months} due: ${formatINR(loanStatus.remainingInSelectedMonth)}`
-                                  : `Loan Bal: ${formatINR(loanStatus.remainingLoanBalance)}`}
+                              : !loanManagementEnabled
+                                ? `Loan Pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} (${formatINR(activeLoanStatus.remainingLoanBalance)})`
+                                : activeLoanStatus.isMonthLoanPaid
+                                  ? `Loan M${activeLoanStatus.installmentNumberInSelectedMonth ?? '-'}: ${formatINR(activeLoanStatus.paidInSelectedMonth)} paid`
+                                  : activeLoanStatus.isDueInSelectedMonth
+                                    ? `Loan M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months} due: ${formatINR(activeLoanStatus.remainingInSelectedMonth)} (${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} left)`
+                                    : `Loan Pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} (${formatINR(activeLoanStatus.remainingLoanBalance)})`}
                           </span>
                         )}
                         {classification === 'paid' && latestPaidDate && (
@@ -591,6 +635,7 @@ export function PaymentsView({
                         )}
 
                       {canEdit &&
+                        loanManagementEnabled &&
                         hasVisibleLoan &&
                         loanStatus &&
                         member.is_active &&

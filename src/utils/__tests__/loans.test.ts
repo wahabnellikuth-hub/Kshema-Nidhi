@@ -243,13 +243,33 @@ describe('Interest-free community loan calculations', () => {
     expect(dailyLoan.totalLoanCollected).toBe(1000);
     expect(dailyLoan.payingLoanMembersCount).toBe(1);
 
+    const unpaidMember = baseMember({ id: 'm6', serial_number: '6', full_name: 'Kareem' });
+    const unpaidStatuses = computeMemberMonthlyStatuses([unpaidMember], [], 200);
+    const unpaidWaText = buildCategoryMembersWhatsAppText({
+      category: 'all',
+      monthLabel: 'December 2026',
+      statuses: unpaidStatuses,
+      totalActiveMembers: 1,
+    });
+    expect(unpaidWaText).toContain('\n6. Kareem\n');
+
+    const pendingWaText = buildCategoryMembersWhatsAppText({
+      category: 'all',
+      monthLabel: 'December 2026',
+      statuses: pendingStatuses,
+      totalActiveMembers: 1,
+    });
+    expect(pendingWaText).toContain('5. Basheer 200✅');
+    expect(pendingWaText).not.toContain('[Loan');
+
     const waText = buildCategoryMembersWhatsAppText({
       category: 'all',
       monthLabel: 'December 2026',
       statuses: paidStatuses,
       totalActiveMembers: 1,
     });
-    expect(waText).toContain('5. Basheer 200+1000 ✅');
+    expect(waText).toContain('5. Basheer 200✅+1000☑️');
+    expect(waText).not.toContain('Loan Paid:');
   });
 
   it('includes Malayalam loan month reminder alongside subscription when due', () => {

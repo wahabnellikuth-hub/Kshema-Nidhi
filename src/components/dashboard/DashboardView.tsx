@@ -74,7 +74,7 @@ export function DashboardView({
   }, [payments, selectedPeriod]);
 
   const loanStatusMap = useMemo(() => {
-    if (!loanManagementEnabled) return undefined;
+    if (memberLoans.length === 0) return undefined;
     return buildMemberLoanStatusMap({
       members,
       loans: memberLoans,
@@ -85,7 +85,6 @@ export function DashboardView({
       selectedPeriodId: selectedPeriod?.id ?? null,
     });
   }, [
-    loanManagementEnabled,
     loanPayments,
     memberLoans,
     members,
@@ -96,8 +95,14 @@ export function DashboardView({
   ]);
 
   const memberStatuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
-    [loanStatusMap, members, minimumAmount, periodPayments]
+    () =>
+      computeMemberMonthlyStatuses(
+        members,
+        periodPayments,
+        minimumAmount,
+        loanManagementEnabled ? loanStatusMap : undefined
+      ),
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
@@ -109,9 +114,9 @@ export function DashboardView({
           period_key: selectedPeriodKey,
           minimum_amount: minimumAmount,
         },
-        loanStatusMap
+        loanManagementEnabled ? loanStatusMap : undefined
       ),
-    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthlyLoanSummary = useMemo(() => {
@@ -129,10 +134,16 @@ export function DashboardView({
   }, [loanManagementEnabled, loanPayments, members, selectedDateKey]);
 
   const handleCopyMemberList = async (category: 'paid' | 'pending' | 'all') => {
+    const statusesForWhatsApp = loanStatusMap
+      ? memberStatuses.map((s) => ({
+          ...s,
+          loanStatus: s.loanStatus ?? loanStatusMap.get(s.member.id) ?? null,
+        }))
+      : memberStatuses;
     const text = buildCategoryMembersWhatsAppText({
       category,
       monthLabel,
-      statuses: memberStatuses,
+      statuses: statusesForWhatsApp,
       totalActiveMembers: summary.totalActiveMembers,
     });
     try {

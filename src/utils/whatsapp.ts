@@ -140,16 +140,24 @@ export function buildCategoryMembersWhatsAppText(params: {
     .sort((a, b) => compareSerialNumbers(a.member.serial_number, b.member.serial_number));
 
   const lines = filtered.map((s) => {
+    const isSubPaid = s.verifiedTotal > 0 && s.remainingBalance === 0;
     const subAmountText = Number.isInteger(s.verifiedTotal)
       ? String(s.verifiedTotal)
       : s.verifiedTotal.toFixed(2);
-    const loanPaid = s.loanStatus?.paidInSelectedMonth ?? 0;
-    const loanAmountText =
-      loanPaid > 0
-        ? `+${Number.isInteger(loanPaid) ? String(loanPaid) : loanPaid.toFixed(2)}`
+    const subPart = isSubPaid
+      ? `${subAmountText}✅`
+      : s.verifiedTotal > 0
+        ? subAmountText
         : '';
-    const emoji = s.classification === 'paid' ? '✅' : '❌';
-    return `${s.member.serial_number}. ${s.member.full_name} ${subAmountText}${loanAmountText} ${emoji}`;
+
+    const loanPaid = s.loanStatus?.paidInSelectedMonth ?? 0;
+    const loanAmountText = Number.isInteger(loanPaid) ? String(loanPaid) : loanPaid.toFixed(2);
+    const loanPart = loanPaid > 0 ? `+${loanAmountText}☑️` : '';
+
+    const statusSuffix = `${subPart}${loanPart}`;
+    return statusSuffix
+      ? `${s.member.serial_number}. ${s.member.full_name} ${statusSuffix}`
+      : `${s.member.serial_number}. ${s.member.full_name}`;
   });
 
   const body =

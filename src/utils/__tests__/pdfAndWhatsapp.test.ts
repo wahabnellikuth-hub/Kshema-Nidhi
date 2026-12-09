@@ -145,8 +145,8 @@ describe('PDF extraction & WhatsApp helpers', () => {
         '(January 2027)',
         '',
         '*Paid Members*',
-        '1. Shefeeq 200 ✅',
-        '10. Rasheed 500 ✅',
+        '1. Shefeeq 200✅',
+        '10. Rasheed 500✅',
         '',
         'Total: 2/3',
       ].join('\n')
@@ -159,7 +159,7 @@ describe('PDF extraction & WhatsApp helpers', () => {
       totalActiveMembers: 3,
     });
     expect(pendingText).toContain('*Pending Members*');
-    expect(pendingText).toContain('2. അബ്ദുൽ കരീം 100 ❌');
+    expect(pendingText).toContain('2. അബ്ദുൽ കരീം 100');
     expect(pendingText).toContain('Total: 1/3');
 
     const completeText = buildCategoryMembersWhatsAppText({
@@ -173,9 +173,9 @@ describe('PDF extraction & WhatsApp helpers', () => {
         'ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി',
         '(January 2027)',
         '',
-        '1. Shefeeq 200 ✅',
-        '2. അബ്ദുൽ കരീം 100 ❌',
-        '10. Rasheed 500 ✅',
+        '1. Shefeeq 200✅',
+        '2. അബ്ദുൽ കരീം 100',
+        '10. Rasheed 500✅',
         '',
         'Total: 2/3',
       ].join('\n')

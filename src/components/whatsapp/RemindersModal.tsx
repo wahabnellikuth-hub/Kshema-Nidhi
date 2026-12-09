@@ -45,7 +45,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
   }, [payments, selectedPeriod]);
 
   const loanStatusMap = useMemo(() => {
-    if (!loanManagementEnabled) return undefined;
+    if (memberLoans.length === 0) return undefined;
     return buildMemberLoanStatusMap({
       members,
       loans: memberLoans,
@@ -56,7 +56,6 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
       selectedPeriodId: selectedPeriod?.id ?? null,
     });
   }, [
-    loanManagementEnabled,
     loanPayments,
     memberLoans,
     members,
@@ -66,22 +65,24 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
     selectedYear,
   ]);
 
+  const hasAnyLoans = memberLoans.length > 0;
+  const shouldIncludeLoanInReminders = includeLoanReminder && (loanManagementEnabled || hasAnyLoans);
+
   // Automatically identify all pending active members (excludes paid and inactive automatically)
   const pendingMembers = useMemo(() => {
     const statuses = computeMemberMonthlyStatuses(
       members,
       periodPayments,
       minimumAmount,
-      loanManagementEnabled && includeLoanReminder ? loanStatusMap : undefined
+      shouldIncludeLoanInReminders ? loanStatusMap : undefined
     );
     return statuses.filter((s) => s.classification === 'pending');
   }, [
-    includeLoanReminder,
-    loanManagementEnabled,
     loanStatusMap,
     members,
     minimumAmount,
     periodPayments,
+    shouldIncludeLoanInReminders,
   ]);
 
   // Members already reminded today in this month move to the bottom "Sent Reminders" list
@@ -110,15 +111,23 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
     [pendingMembers, remindedTodayIds]
   );
 
-  const handleOpenWhatsApp = (item: (typeof pendingMembers)[number]) => {
-    const activeLoanDue =
-      loanManagementEnabled &&
-      includeLoanReminder &&
-      item.loanStatus &&
-      item.loanStatus.isDueInSelectedMonth &&
+  const getRowLoanMeta = (item: (typeof pendingMembers)[number]) => {
+    const loanMonthNo =
+      shouldIncludeLoanInReminders &&
+      item.loanStatus?.isDueInSelectedMonth &&
       !item.loanStatus.isMonthLoanPaid
-        ? item.loanStatus.remainingInSelectedMonth
-        : 0;
+        ? item.loanStatus.installmentNumberInSelectedMonth
+        : null;
+    const loanDue = loanMonthNo ? (item.loanStatus?.remainingInSelectedMonth ?? 0) : 0;
+    return {
+      loanMonthNo,
+      loanDue,
+      totalDue: item.remainingBalance + loanDue,
+    };
+  };
+
+  const handleOpenWhatsApp = (item: (typeof pendingMembers)[number]) => {
+    const { loanMonthNo, loanDue } = getRowLoanMeta(item);
     const msg = buildReminderMessage(settings.reminder_template, {
       serialNumber: item.member.serial_number,
       memberName: item.member.full_name,
@@ -127,10 +136,9 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
       deadline: settings.payment_deadline_text,
       paidSoFar: item.verifiedTotal,
       remainingBalance: item.remainingBalance,
-      loanDueAmount: activeLoanDue,
-      loanInstallmentMonth:
-        activeLoanDue > 0 ? (item.loanStatus?.installmentNumberInSelectedMonth ?? null) : null,
-      loanTotalMonths: activeLoanDue > 0 ? (item.loanStatus?.loan.total_months ?? null) : null,
+      loanDueAmount: loanDue,
+      loanInstallmentMonth: loanDue > 0 ? loanMonthNo : null,
+      loanTotalMonths: loanDue > 0 ? (item.loanStatus?.loan.total_months ?? null) : null,
     });
     const url = buildWhatsAppClickToChatUrl(item.member.mobile_number, msg);
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -149,7 +157,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-4">
-        {loanManagementEnabled && (
+        {(loanManagementEnabled || hasAnyLoans) && (
           <label className="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs font-semibold text-amber-950 cursor-pointer">
             <span className="inline-flex items-center gap-1.5">
               <Coins className="w-4 h-4 text-amber-700 shrink-0" />
@@ -186,17 +194,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl bg-white overflow-hidden">
                   {toRemindMembers.map((item) => {
-                    const loanMonthNo =
-                      loanManagementEnabled &&
-                      includeLoanReminder &&
-                      item.loanStatus?.isDueInSelectedMonth &&
-                      !item.loanStatus.isMonthLoanPaid
-                        ? item.loanStatus.installmentNumberInSelectedMonth
-                        : null;
-                    const loanDue = loanMonthNo
-                      ? (item.loanStatus?.remainingInSelectedMonth ?? 0)
-                      : 0;
-                    const totalDue = item.remainingBalance + loanDue;
+                    const { loanMonthNo, loanDue, totalDue } = getRowLoanMeta(item);
 
                     return (
                       <div
@@ -252,17 +250,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
 
                 <div className="divide-y divide-slate-100 border border-emerald-200/80 rounded-2xl bg-emerald-50/40 overflow-hidden">
                   {sentMembers.map((item) => {
-                    const loanMonthNo =
-                      loanManagementEnabled &&
-                      includeLoanReminder &&
-                      item.loanStatus?.isDueInSelectedMonth &&
-                      !item.loanStatus.isMonthLoanPaid
-                        ? item.loanStatus.installmentNumberInSelectedMonth
-                        : null;
-                    const loanDue = loanMonthNo
-                      ? (item.loanStatus?.remainingInSelectedMonth ?? 0)
-                      : 0;
-                    const totalDue = item.remainingBalance + loanDue;
+                    const { loanMonthNo, loanDue, totalDue } = getRowLoanMeta(item);
 
                     return (
                       <div

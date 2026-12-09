@@ -74,6 +74,7 @@ interface AppContextValue {
     memberId: string,
     updates: Partial<Pick<Member, 'serial_number' | 'full_name' | 'mobile_number' | 'registration_date' | 'is_active' | 'inactive_reason'>>
   ) => Promise<boolean>;
+  deleteMember: (memberId: string) => Promise<boolean>;
   bulkImportMembers: (
     rows: Array<{ serial_number: string; full_name: string; mobile_number: string }>
   ) => Promise<{ imported: number; failed: number }>;
@@ -679,6 +680,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return true;
     },
     [canEdit, currentOrganiser, members, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const deleteMember = useCallback(
+    async (memberId: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to delete members.');
+        return false;
+      }
+
+      const oldMember = members.find((m) => m.id === memberId);
+      const hasFinancialHistory =
+        payments.some((p) => p.member_id === memberId) ||
+        memberLoans.some((l) => l.member_id === memberId) ||
+        loanPayments.some((lp) => lp.member_id === memberId);
+
+      if (hasFinancialHistory) {
+        showToast(
+          'error',
+          'Cannot delete a member who has payment or loan records. Mark them inactive instead.'
+        );
+        return false;
+      }
+
+      const { error } = await supabase.from('members').delete().eq('id', memberId);
+
+      if (error) {
+        if (error.code === '23503') {
+          showToast(
+            'error',
+            'Cannot delete a member who has payment or loan records. Mark them inactive instead.'
+          );
+        } else {
+          showToast('error', error.message);
+        }
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'member_deleted',
+        entity_type: 'member',
+        entity_id: memberId,
+        summary: oldMember
+          ? `Deleted member #${oldMember.serial_number} ${oldMember.full_name}`
+          : `Deleted member ${memberId}`,
+        old_data: oldMember ? (oldMember as unknown as Record<string, unknown>) : null,
+      });
+
+      await refreshAllData();
+      showToast('success', `Deleted ${oldMember?.full_name ?? 'member'}.`);
+      return true;
+    },
+    [
+      canEdit,
+      currentOrganiser,
+      loanPayments,
+      memberLoans,
+      members,
+      payments,
+      refreshAllData,
+      showToast,
+      writeActivityLog,
+    ]
   );
 
   const bulkImportMembers = useCallback(
@@ -1401,6 +1465,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast,
     addMember,
     updateMember,
+    deleteMember,
     bulkImportMembers,
     recordPayment,
     verifyPayment,

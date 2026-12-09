@@ -70,7 +70,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
   }, [payments, selectedPeriod]);
 
   const loanStatusMap = useMemo(() => {
-    if (!loanManagementEnabled) return undefined;
+    if (memberLoans.length === 0) return undefined;
     return buildMemberLoanStatusMap({
       members,
       loans: memberLoans,
@@ -81,7 +81,6 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
       selectedPeriodId: selectedPeriod?.id ?? null,
     });
   }, [
-    loanManagementEnabled,
     loanPayments,
     memberLoans,
     members,
@@ -92,8 +91,14 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
   ]);
 
   const memberStatuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
-    [loanStatusMap, members, minimumAmount, periodPayments]
+    () =>
+      computeMemberMonthlyStatuses(
+        members,
+        periodPayments,
+        minimumAmount,
+        loanManagementEnabled ? loanStatusMap : undefined
+      ),
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
@@ -105,9 +110,9 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
           period_key: selectedPeriodKey,
           minimum_amount: minimumAmount,
         },
-        loanStatusMap
+        loanManagementEnabled ? loanStatusMap : undefined
       ),
-    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthlyLoanSummary = useMemo(() => {
@@ -119,6 +124,26 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
     });
   }, [loanManagementEnabled, loanPayments, loanStatusMap, selectedPeriod?.id]);
 
+  const whatsappLoanSummary = useMemo(() => {
+    if (!loanStatusMap) return undefined;
+    return computeMonthlyLoanSummary({
+      loanStatusMap,
+      allLoanPayments: loanPayments,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [loanPayments, loanStatusMap, selectedPeriod?.id]);
+
+  const whatsappMemberStatuses = useMemo(
+    () =>
+      loanStatusMap
+        ? memberStatuses.map((s) => ({
+            ...s,
+            loanStatus: s.loanStatus ?? loanStatusMap.get(s.member.id) ?? null,
+          }))
+        : memberStatuses,
+    [loanStatusMap, memberStatuses]
+  );
+
   const activeTimestamp = includeTimestamp ? generatedAt : null;
 
   const statusText = useMemo(
@@ -127,7 +152,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
         ? buildCategoryMembersWhatsAppText({
             category: 'all',
             monthLabel,
-            statuses: memberStatuses,
+            statuses: whatsappMemberStatuses,
             totalActiveMembers: summary.totalActiveMembers,
             generatedAt: activeTimestamp,
           })
@@ -135,19 +160,19 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
             organisationName: settings.organisation_name,
             monthLabel,
             summary,
-            loanSummary: monthlyLoanSummary,
+            loanSummary: whatsappLoanSummary,
             includeCollectedAmount,
             generatedAt: activeTimestamp,
           }),
     [
       activeTimestamp,
       includeCollectedAmount,
-      memberStatuses,
       monthLabel,
-      monthlyLoanSummary,
       settings.organisation_name,
       summary,
       textMode,
+      whatsappLoanSummary,
+      whatsappMemberStatuses,
     ]
   );
 

@@ -21,7 +21,7 @@ export function LoanDetailsModal({
   loanStatus,
   onRecordLoanInstallment,
 }: LoanDetailsModalProps) {
-  const { canEdit, loanPayments, reverseLoanPayment } = useApp();
+  const { canEdit, loanManagementEnabled, loanPayments, reverseLoanPayment } = useApp();
   const [reversingId, setReversingId] = useState<string | null>(null);
   const [reversalReason, setReversalReason] = useState('');
 
@@ -79,7 +79,7 @@ export function LoanDetailsModal({
           </div>
         </div>
 
-        {canEdit && !loanStatus.isLoanFullyPaid && (
+        {loanManagementEnabled && canEdit && !loanStatus.isLoanFullyPaid && (
           <div className="flex justify-end">
             <button
               type="button"
@@ -165,7 +165,7 @@ export function LoanDetailsModal({
                       {formatDateTime(lp.payment_date)} • By {lp.recorded_by_name}
                     </div>
                   </div>
-                  {canEdit && !lp.is_reversed && (
+                  {loanManagementEnabled && canEdit && !lp.is_reversed && (
                     <button
                       type="button"
                       onClick={() => {

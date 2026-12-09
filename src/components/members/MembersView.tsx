@@ -6,7 +6,6 @@ import {
   Download,
   Phone,
   Edit3,
-  IndianRupee,
   History,
   Users,
   Coins,
@@ -30,14 +29,10 @@ import { LoanDetailsModal } from '../loans/LoanDetailsModal';
 import { RecordLoanPaymentModal } from '../loans/RecordLoanPaymentModal';
 
 interface MembersViewProps {
-  onRecordPaymentForMember: (member: Member) => void;
   onViewMemberHistory: (member: Member) => void;
 }
 
-export function MembersView({
-  onRecordPaymentForMember,
-  onViewMemberHistory,
-}: MembersViewProps) {
+export function MembersView({ onViewMemberHistory }: MembersViewProps) {
   const {
     members,
     payments,
@@ -55,6 +50,7 @@ export function MembersView({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'pending'>('all');
+  const [loanFilter, setLoanFilter] = useState<'all' | 'loan' | 'loan_due'>('all');
 
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -77,7 +73,7 @@ export function MembersView({
   }, [payments, selectedPeriod]);
 
   const loanStatusMap = useMemo(() => {
-    if (!loanManagementEnabled) return undefined;
+    if (memberLoans.length === 0) return undefined;
     return buildMemberLoanStatusMap({
       members,
       loans: memberLoans,
@@ -88,7 +84,6 @@ export function MembersView({
       selectedPeriodId: selectedPeriod?.id ?? null,
     });
   }, [
-    loanManagementEnabled,
     loanPayments,
     memberLoans,
     members,
@@ -99,8 +94,32 @@ export function MembersView({
   ]);
 
   const memberStatuses: MemberMonthlyStatus[] = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
-    [loanStatusMap, members, minimumAmount, periodPayments]
+    () =>
+      computeMemberMonthlyStatuses(
+        members,
+        periodPayments,
+        minimumAmount,
+        loanManagementEnabled ? loanStatusMap : undefined
+      ),
+    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
+  );
+
+  const loanMembersCount = useMemo(
+    () => memberStatuses.filter((item) => Boolean(item.loanStatus)).length,
+    [memberStatuses]
+  );
+
+  const loanDueCount = useMemo(
+    () =>
+      memberStatuses.filter(
+        (item) =>
+          Boolean(
+            item.loanStatus &&
+              item.loanStatus.isDueInSelectedMonth &&
+              !item.loanStatus.isMonthLoanPaid
+          )
+      ).length,
+    [memberStatuses]
   );
 
   const filteredStatuses = useMemo(() => {
@@ -108,12 +127,22 @@ export function MembersView({
     const qDigits = normalizeMobileNumber(searchQuery);
 
     return memberStatuses.filter((item) => {
-      const { member, classification } = item;
+      const { member, classification, loanStatus } = item;
       if (activeFilter === 'active' && !member.is_active) return false;
       if (activeFilter === 'inactive' && member.is_active) return false;
 
       if (paymentFilter === 'paid' && classification !== 'paid') return false;
       if (paymentFilter === 'pending' && classification !== 'pending') return false;
+
+      if (loanManagementEnabled) {
+        if (loanFilter === 'loan' && !loanStatus) return false;
+        if (
+          loanFilter === 'loan_due' &&
+          (!loanStatus || !loanStatus.isDueInSelectedMonth || loanStatus.isMonthLoanPaid)
+        ) {
+          return false;
+        }
+      }
 
       if (!q) return true;
       const matchesName = member.full_name.toLowerCase().includes(q);
@@ -123,7 +152,7 @@ export function MembersView({
 
       return matchesName || matchesSerial || matchesMobile;
     });
-  }, [activeFilter, memberStatuses, paymentFilter, searchQuery]);
+  }, [activeFilter, loanFilter, loanManagementEnabled, memberStatuses, paymentFilter, searchQuery]);
 
   const suggestedSerial = useMemo(() => {
     const numericSerials = members
@@ -144,9 +173,29 @@ export function MembersView({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => exportMembersToExcel(members)}
+            disabled={members.length === 0}
+            title="Export members to Excel"
+            aria-label="Export members to Excel"
+            className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 shrink-0 shadow-2xs"
+          >
+            <Download className="w-4 h-4" />
+          </button>
+
           {canEdit && (
             <>
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(true)}
+                title="Import members from PDF"
+                aria-label="Import members from PDF"
+                className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 shrink-0 shadow-2xs"
+              >
+                <FileUp className="w-4 h-4" />
+              </button>
               {loanManagementEnabled && (
                 <button
                   type="button"
@@ -197,40 +246,15 @@ export function MembersView({
 
       {/* Search and Filters */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3 shadow-2xs">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => exportMembersToExcel(members)}
-            disabled={members.length === 0}
-            title="Export members to Excel"
-            aria-label="Export members to Excel"
-            className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 shrink-0"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setPdfModalOpen(true)}
-              title="Import members from PDF"
-              aria-label="Import members from PDF"
-              className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 shrink-0"
-            >
-              <FileUp className="w-4 h-4" />
-            </button>
-          )}
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
+          />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -249,6 +273,34 @@ export function MembersView({
                 {status === 'all' ? 'All Members' : status === 'active' ? 'Active' : 'Inactive'}
               </button>
             ))}
+
+            {loanManagementEnabled && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setLoanFilter((prev) => (prev === 'loan' ? 'all' : 'loan'))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                    loanFilter === 'loan'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5" />
+                  Loan ({loanMembersCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoanFilter((prev) => (prev === 'loan_due' ? 'all' : 'loan_due'))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    loanFilter === 'loan_due'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  Loan Due ({loanDueCount})
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -290,7 +342,7 @@ export function MembersView({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {filteredStatuses.map(
             ({
               member,
@@ -314,12 +366,13 @@ export function MembersView({
                 : classification === 'pending'
                   ? 'bg-red-50 text-red-700 border-red-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200';
-              const hasVisibleLoan = Boolean(loanManagementEnabled && loanStatus);
+              const activeLoanStatus = loanStatus ?? loanStatusMap?.get(member.id) ?? null;
+              const hasVisibleLoan = Boolean(activeLoanStatus);
 
             return (
               <div
                 key={member.id}
-                className={`rounded-2xl border p-4 shadow-2xs flex flex-col justify-between gap-3 ${
+                className={`rounded-2xl border p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 ${
                   hasVisibleLoan
                     ? 'bg-gradient-to-br from-amber-50/55 via-white to-white border-amber-300'
                     : 'bg-white border-slate-200/80'
@@ -331,10 +384,10 @@ export function MembersView({
                       #{member.serial_number}
                     </span>
                     <div className="min-w-0">
-                      <h3 className="font-bold text-slate-900 text-sm sm:text-base break-words">
+                      <h3 className="font-bold text-slate-900 text-sm sm:text-base break-words leading-snug">
                         {member.full_name}
                       </h3>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-xs text-slate-500">
                         <a
                           href={`tel:${member.mobile_number}`}
                           className="inline-flex items-center gap-1 hover:text-blue-600 tabular-nums"
@@ -344,28 +397,28 @@ export function MembersView({
                         </a>
                       </div>
                       {!member.is_active && member.inactive_reason && (
-                        <p className="text-xs text-slate-500 mt-1 italic">
+                        <p className="text-xs text-slate-500 mt-1.5 italic">
                           Inactive: {member.inactive_reason}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <div className="flex items-center gap-1">
-                      {hasVisibleLoan && loanStatus && (
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {hasVisibleLoan && activeLoanStatus && (
                         <button
                           type="button"
                           onClick={() => setViewingLoanMember(member)}
-                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1"
-                          title="View loan schedule"
+                          className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1 tabular-nums"
+                          title={`Loan pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} months`}
                         >
                           <Coins className="w-3 h-3 text-amber-700" />
-                          {loanStatus.installmentNumberInSelectedMonth
-                            ? `M${loanStatus.installmentNumberInSelectedMonth}/${loanStatus.loan.total_months}`
-                            : loanStatus.isLoanFullyPaid
-                              ? 'LOAN PAID'
-                              : 'LOAN'}
+                          {activeLoanStatus.isLoanFullyPaid
+                            ? 'LOAN PAID'
+                            : loanManagementEnabled && activeLoanStatus.installmentNumberInSelectedMonth
+                              ? `M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months}`
+                              : `Loan ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months}`}
                         </button>
                       )}
                       <span
@@ -388,33 +441,37 @@ export function MembersView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <div className="text-xs">
-                    <span className="text-slate-500">Verified: </span>
-                    <span className="font-bold text-emerald-700 tabular-nums">
-                      {formatINR(verifiedTotal)}
-                    </span>
-                    {classification === 'pending' && (
-                      <>
-                        <span className="mx-1.5 text-slate-300">|</span>
-                        <span className="text-slate-500">Bal: </span>
-                        <span className="font-bold text-red-600 tabular-nums">
-                          {formatINR(remainingBalance)}
-                        </span>
-                      </>
-                    )}
-                    {hasVisibleLoan && loanStatus && (
-                      <div className="mt-0.5 text-[11px] text-amber-800 font-semibold tabular-nums">
-                        Loan Bal: {formatINR(loanStatus.remainingLoanBalance)} • {loanStatus.totalPaidMonths}/{loanStatus.loan.total_months}m
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                  <div className="text-xs space-y-1 min-w-0">
+                    <div>
+                      <span className="text-slate-500">Verified: </span>
+                      <span className="font-bold text-emerald-700 tabular-nums">
+                        {formatINR(verifiedTotal)}
+                      </span>
+                      {classification === 'pending' && (
+                        <>
+                          <span className="mx-1.5 text-slate-300">|</span>
+                          <span className="text-slate-500">Bal: </span>
+                          <span className="font-bold text-red-600 tabular-nums">
+                            {formatINR(remainingBalance)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {hasVisibleLoan && activeLoanStatus && (
+                      <div className="text-[11px] text-amber-800 font-semibold tabular-nums">
+                        {activeLoanStatus.isLoanFullyPaid
+                          ? `Loan Settled (${activeLoanStatus.loan.total_months}/${activeLoanStatus.loan.total_months})`
+                          : `Loan Pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} (${formatINR(activeLoanStatus.remainingLoanBalance)})`}
                       </div>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onViewMemberHistory(member)}
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <History className="w-3.5 h-3.5" />
                       History
@@ -428,25 +485,12 @@ export function MembersView({
                             setEditingMember(member);
                             setMemberModalOpen(true);
                           }}
-                          className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                          className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
                           title="Edit member"
                           aria-label={`Edit ${member.full_name}`}
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
-
-                        {member.is_active &&
-                          verifiedTotal < minimumAmount &&
-                          selectedPeriod?.status !== 'closed' && (
-                            <button
-                              type="button"
-                              onClick={() => onRecordPaymentForMember(member)}
-                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1"
-                            >
-                              <IndianRupee className="w-3.5 h-3.5" />
-                              Pay
-                            </button>
-                          )}
 
                         {loanManagementEnabled &&
                           assignLoanMode &&

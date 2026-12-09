@@ -174,7 +174,6 @@ function AppRoutes() {
             path="/members"
             element={
               <MembersView
-                onRecordPaymentForMember={(member) => openRecordPayment(member)}
                 onViewMemberHistory={(member) => setHistoryMember(member)}
               />
             }
