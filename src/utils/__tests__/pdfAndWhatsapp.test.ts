@@ -29,19 +29,25 @@ describe('PDF extraction & WhatsApp helpers', () => {
     expect(parsed[1].mobile_number).toBe('9847012345');
   });
 
-  it('builds personalised WhatsApp reminder messages and click-to-chat links', () => {
+  it('builds personalised Malayalam WhatsApp reminder messages and click-to-chat links', () => {
     const msg = buildReminderMessage(DEFAULT_REMINDER_TEMPLATE, {
+      serialNumber: '12',
       memberName: 'അബ്ദുൽ റഹ്മാൻ',
       minimumAmount: 200,
       monthLabel: 'April 2026',
       deadline: '1st–10th',
       paidSoFar: 100,
       remainingBalance: 100,
+      todayDate: '09 Dec 2026',
     });
 
-    expect(msg).toContain('Dear അബ്ദുൽ റഹ്മാൻ');
+    expect(msg).toContain('*അറിയിപ്പ്*');
+    expect(msg).toContain('പ്രിയ 12. അബ്ദുൽ റഹ്മാൻ');
+    expect(msg).toContain('ഇന്ന് 09 Dec 2026');
     expect(msg).toContain('April 2026');
-    expect(msg).toContain('Paid so far: ₹100 | Remaining balance: ₹100.');
+    expect(msg).toContain('ഇതുവരെ അടച്ചത്: ₹100 | ബാക്കി അടയ്ക്കാനുള്ളത്: ₹100.');
+    expect(msg).toContain('NB: Gpay ചെയ്യുകയാണെങ്കിൽ ഗ്രൂപ്പിൽ വിട്ട QR Code ഉപയോഗിച്ച് മാത്രം Payment ചെയ്യുക.');
+    expect(msg).toContain('ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി.');
 
     const url = buildWhatsAppClickToChatUrl('9876543210', msg);
     expect(url.startsWith('https://wa.me/919876543210?text=')).toBe(true);

@@ -147,7 +147,7 @@ create table if not exists public.organisation_settings (
   banner_url text,
   default_minimum_contribution numeric(10, 2) not null default 200.00 check (default_minimum_contribution > 0),
   payment_deadline_text text not null default '1st–10th',
-  reminder_template text not null default E'Assalamu Alaikum,\n\nDear {{member_name}},\n\nThis is a gentle reminder regarding your monthly Kshemanidhi contribution of Chundamanna Mahallu.\n\nKindly complete your minimum contribution of ₹{{minimum_amount}} for {{month_label}} within the {{deadline}} of this month.\n\n{{balance_note}}\n\nThank you for your valuable cooperation.\n\nChundamanna Mahallu Kshemanidhi Committee.',
+  reminder_template text not null default E'*അറിയിപ്പ്*\n\nപ്രിയ {{serial_number}}. {{member_name}},\n\nഇന്ന് {{today_date}}. {{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ (₹{{minimum_amount}}) പെട്ടെന്ന് അടച്ചു തീർക്കുക.\n\n{{balance_note}}\n\nNB: Gpay ചെയ്യുകയാണെങ്കിൽ ഗ്രൂപ്പിൽ വിട്ട QR Code ഉപയോഗിച്ച് മാത്രം Payment ചെയ്യുക.\n\nചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി.',
   updated_at timestamptz not null default now(),
   updated_by uuid references public.organisers(id) on delete set null
 );

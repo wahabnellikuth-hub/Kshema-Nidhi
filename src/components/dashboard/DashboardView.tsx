@@ -107,11 +107,11 @@ export function DashboardView({
   const monthLabel = getMonthLabel(selectedYear, selectedMonth);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       {/* Top Organisation Heading & Optional Banner */}
       <section className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
         {settings.banner_url && (
-          <div className="h-32 sm:h-40 w-full overflow-hidden bg-slate-100">
+          <div className="h-28 sm:h-40 w-full overflow-hidden bg-slate-100">
             <img
               src={settings.banner_url}
               alt="Organisation banner"
@@ -119,25 +119,25 @@ export function DashboardView({
             />
           </div>
         )}
-        <div className="p-4 sm:p-6 bg-gradient-to-r from-blue-900 via-blue-800 to-blue-700 text-white font-banner-malayalam">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="p-3.5 sm:p-6 bg-gradient-to-r from-blue-900 via-blue-800 to-blue-700 text-white font-banner-malayalam">
+          <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
             <div>
-              <p className="text-lg sm:text-2xl font-bold tracking-normal leading-snug text-white">
+              <p className="text-base sm:text-2xl font-bold tracking-normal leading-snug text-white">
                 ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി
               </p>
-              <h1 className="text-sm sm:text-lg font-extrabold tracking-tight leading-tight uppercase text-blue-100 mt-0.5">
+              <h1 className="text-xs sm:text-lg font-extrabold tracking-tight leading-tight uppercase text-blue-100 mt-0.5">
                 CHUNDAMANNA MAHALLU{' '}
                 <span className="text-emerald-300">KSHEMANIDHI</span>
               </h1>
-              <p className="text-xs sm:text-sm font-normal text-blue-100/95 mt-1.5">
+              <p className="text-[11px] sm:text-sm font-normal text-blue-100/95 mt-1">
                 നമ്മുടെ നാടിന്റെ നന്മയ്ക്കായുള്ള ഒരു കൂട്ടായ്മ • {settings.subtitle}
               </p>
             </div>
-            <div className="text-right">
-              <span className="inline-block px-3 py-1 rounded-full bg-white/15 text-xs font-semibold text-white">
-                Established: {settings.established_label}
+            <div className="text-left sm:text-right flex sm:block items-center gap-2">
+              <span className="inline-block px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-white/15 text-[10px] sm:text-xs font-semibold text-white">
+                Est. {settings.established_label}
               </span>
-              <div className="text-[11px] text-blue-100 mt-1.5">
+              <div className="text-[10px] sm:text-[11px] text-blue-100 sm:mt-1.5">
                 Min: {formatINR(minimumAmount)} • Due: {settings.payment_deadline_text}
               </div>
             </div>
@@ -148,31 +148,81 @@ export function DashboardView({
       {/* Month & Year Selector */}
       <MonthSelector />
 
-      {/* Four Colourful Dashboard Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      {/* Four Colourful Dashboard Cards (2x2 on mobile & desktop for minimal scrolling) */}
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
         {/* A. Total Collected (Green) */}
-        <div className="rounded-3xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white p-5 shadow-md shadow-emerald-600/15">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-100">
-              Total Collected ({monthLabel})
+        <div className="rounded-2xl sm:rounded-3xl bg-gradient-to-br from-emerald-500 to-emerald-600 text-white p-3.5 sm:p-5 shadow-md shadow-emerald-600/15 flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-1.5">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-100 leading-tight">
+              Collected
+              <span className="hidden sm:inline"> ({monthLabel})</span>
             </span>
-            <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center">
-              <IndianRupee className="w-5 h-5" />
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+              <IndianRupee className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="text-3xl sm:text-4xl font-extrabold mt-2 tabular-nums">
+          <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">
             {formatINR(summary.totalCollected)}
           </div>
-          <div className="mt-3 pt-3 border-t border-white/20 flex items-center justify-between text-xs font-semibold text-emerald-50">
+          <div className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] sm:text-xs font-semibold text-emerald-50">
             <span className="inline-flex items-center gap-1 tabular-nums">
-              <Smartphone className="w-3.5 h-3.5" />
-              UPI: {formatINR(summary.upiCollected)}
+              <Smartphone className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              {formatINR(summary.upiCollected)}
             </span>
             <span className="inline-flex items-center gap-1 tabular-nums">
-              <Banknote className="w-3.5 h-3.5" />
-              Cash: {formatINR(summary.cashCollected)}
+              <Banknote className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              {formatINR(summary.cashCollected)}
             </span>
           </div>
+        </div>
+
+        {/* D. Total Active Members (Indigo/Slate) */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onGoToMembers}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onGoToMembers();
+            }
+          }}
+          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-white border border-slate-200 text-slate-900 p-3.5 sm:p-5 shadow-xs hover:border-blue-300 transition-all flex flex-col justify-between"
+        >
+          <div className="flex items-start justify-between gap-1">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 leading-tight">
+              Total Members
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyMemberList('all');
+                }}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
+                title="Copy Complete Members Status list for WhatsApp"
+                aria-label="Copy Complete Members Status list for WhatsApp"
+              >
+                {copiedCategory === 'all' ? (
+                  <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
+              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+              </div>
+            </div>
+          </div>
+          <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 text-slate-900 tabular-nums leading-tight">
+            {summary.totalActiveMembers}
+          </div>
+          <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-slate-100 text-[10px] sm:text-xs font-medium text-slate-500 truncate">
+            {summary.inactiveMembersCount > 0
+              ? `${summary.inactiveMembersCount} inactive excluded`
+              : 'Active members'}
+          </p>
         </div>
 
         {/* B. Paid Members (Blue) */}
@@ -186,39 +236,40 @@ export function DashboardView({
               onGoToPayments();
             }
           }}
-          className="cursor-pointer text-left rounded-3xl bg-gradient-to-br from-blue-600 to-blue-700 text-white p-5 shadow-md shadow-blue-600/15 hover:brightness-105 transition-all"
+          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-blue-600 to-blue-700 text-white p-3.5 sm:p-5 shadow-md shadow-blue-600/15 hover:brightness-105 transition-all flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-blue-100">
-              Paid Members
+          <div className="flex items-start justify-between gap-1">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-blue-100 leading-tight">
+              Paid
+              <span className="hidden sm:inline"> Members</span>
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleCopyMemberList('paid');
                 }}
-                className="w-9 h-9 rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
                 title="Copy Paid Members list for WhatsApp"
                 aria-label="Copy Paid Members list for WhatsApp"
               >
                 {copiedCategory === 'paid' ? (
-                  <Check className="w-4 h-4" />
+                  <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : (
-                  <Copy className="w-4 h-4" />
+                  <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
-              <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center">
-                <CheckCircle2 className="w-5 h-5" />
+              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
             </div>
           </div>
-          <div className="text-3xl sm:text-4xl font-extrabold mt-2 tabular-nums">
+          <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">
             {summary.paidMembersCount}
           </div>
-          <p className="mt-3 pt-3 border-t border-white/20 text-xs font-medium text-blue-100">
-            Completed minimum {formatINR(minimumAmount)} contribution
+          <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 text-[10px] sm:text-xs font-medium text-blue-100 truncate">
+            Min {formatINR(minimumAmount)}+ paid
           </p>
         </div>
 
@@ -233,109 +284,61 @@ export function DashboardView({
               onGoToPayments();
             }
           }}
-          className="cursor-pointer text-left rounded-3xl bg-gradient-to-br from-red-500 to-rose-600 text-white p-5 shadow-md shadow-red-600/15 hover:brightness-105 transition-all"
+          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-red-500 to-rose-600 text-white p-3.5 sm:p-5 shadow-md shadow-red-600/15 hover:brightness-105 transition-all flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-red-100">
-              Pending Members
+          <div className="flex items-start justify-between gap-1">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-red-100 leading-tight">
+              Pending
+              <span className="hidden sm:inline"> Members</span>
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleCopyMemberList('pending');
                 }}
-                className="w-9 h-9 rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
                 title="Copy Pending Members list for WhatsApp"
                 aria-label="Copy Pending Members list for WhatsApp"
               >
                 {copiedCategory === 'pending' ? (
-                  <Check className="w-4 h-4" />
+                  <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : (
-                  <Copy className="w-4 h-4" />
+                  <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
-              <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center">
-                <AlertCircle className="w-5 h-5" />
+              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center">
+                <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
             </div>
           </div>
-          <div className="text-3xl sm:text-4xl font-extrabold mt-2 tabular-nums">
+          <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">
             {summary.pendingMembersCount}
           </div>
-          <p className="mt-3 pt-3 border-t border-white/20 text-xs font-medium text-red-100">
+          <p className="mt-2.5 sm:mt-3 pt-2 sm:pt-3 border-t border-white/20 text-[10px] sm:text-xs font-medium text-red-100 truncate">
             {summary.partialMembersCount > 0
-              ? `Includes ${summary.partialMembersCount} partial instalment payer(s)`
-              : `Below minimum ${formatINR(minimumAmount)} contribution`}
-          </p>
-        </div>
-
-        {/* D. Total Active Members (Indigo/Slate) */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onGoToMembers}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onGoToMembers();
-            }
-          }}
-          className="cursor-pointer text-left rounded-3xl bg-white border border-slate-200 text-slate-900 p-5 shadow-xs hover:border-blue-300 transition-all"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Total Active Members
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyMemberList('all');
-                }}
-                className="w-9 h-9 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
-                title="Copy Complete Members Status list for WhatsApp"
-                aria-label="Copy Complete Members Status list for WhatsApp"
-              >
-                {copiedCategory === 'all' ? (
-                  <Check className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <Copy className="w-4 h-4" />
-                )}
-              </button>
-              <div className="w-9 h-9 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <Users className="w-5 h-5" />
-              </div>
-            </div>
-          </div>
-          <div className="text-3xl sm:text-4xl font-extrabold mt-2 text-slate-900 tabular-nums">
-            {summary.totalActiveMembers}
-          </div>
-          <p className="mt-3 pt-3 border-t border-slate-100 text-xs font-medium text-slate-500">
-            {summary.inactiveMembersCount > 0
-              ? `${summary.inactiveMembersCount} inactive/exempt excluded`
-              : 'All registered members active'}
+              ? `${summary.partialMembersCount} partial payer(s)`
+              : `Below ${formatINR(minimumAmount)}`}
           </p>
         </div>
       </section>
 
       {/* Progress Indicator */}
-      <section className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 shadow-2xs space-y-3">
+      <section className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200/80 p-3.5 sm:p-5 shadow-2xs space-y-2.5 sm:space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">Monthly Collection Progress</h2>
-            <p className="text-xs text-slate-500">
+            <h2 className="text-xs sm:text-sm font-bold text-slate-900">Monthly Collection Progress</h2>
+            <p className="text-[11px] sm:text-xs text-slate-500">
               {summary.paidMembersCount} of {summary.totalActiveMembers} active members completed
             </p>
           </div>
-          <span className="text-xl font-extrabold text-emerald-600 tabular-nums">
+          <span className="text-lg sm:text-xl font-extrabold text-emerald-600 tabular-nums">
             {summary.completionPercentage}%
           </span>
         </div>
 
-        <div className="w-full h-3.5 rounded-full bg-slate-100 overflow-hidden">
+        <div className="w-full h-3 sm:h-3.5 rounded-full bg-slate-100 overflow-hidden">
           <div
             className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-blue-600 transition-all duration-500"
             style={{ width: `${Math.min(100, summary.completionPercentage)}%` }}
@@ -344,16 +347,16 @@ export function DashboardView({
       </section>
 
       {/* Two Large Dashboard Action Buttons */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3">
         <button
           type="button"
           onClick={onOpenReminders}
-          className="w-full py-4 px-5 rounded-2xl bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-950 font-extrabold text-sm sm:text-base shadow-sm shadow-amber-500/20 flex items-center justify-center gap-2.5 transition-all"
+          className="w-full py-3 sm:py-4 px-3 sm:px-5 rounded-2xl bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-950 font-extrabold text-xs sm:text-base shadow-sm shadow-amber-500/20 flex items-center justify-center gap-1.5 sm:gap-2.5 transition-all"
         >
-          <Send className="w-5 h-5" />
-          SEND REMINDERS
+          <Send className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+          <span>SEND REMINDERS</span>
           {summary.pendingMembersCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-slate-950/15 text-xs font-extrabold tabular-nums">
+            <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-slate-950/15 text-[10px] sm:text-xs font-extrabold tabular-nums">
               {summary.pendingMembersCount}
             </span>
           )}
@@ -362,10 +365,10 @@ export function DashboardView({
         <button
           type="button"
           onClick={onOpenStatusGenerator}
-          className="w-full py-4 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold text-sm sm:text-base shadow-sm shadow-blue-600/20 flex items-center justify-center gap-2.5 transition-all"
+          className="w-full py-3 sm:py-4 px-3 sm:px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-extrabold text-xs sm:text-base shadow-sm shadow-blue-600/20 flex items-center justify-center gap-1.5 sm:gap-2.5 transition-all"
         >
-          <FileText className="w-5 h-5" />
-          GENERATE STATUS TEXT
+          <FileText className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+          <span>GENERATE STATUS</span>
         </button>
       </section>
 

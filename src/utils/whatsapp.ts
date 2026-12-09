@@ -1,12 +1,13 @@
 import type { MemberMonthlyStatus, MonthlySummary } from '../types/database';
 import {
   compareSerialNumbers,
+  formatDate,
   formatExactDateTime,
   formatINR,
   formatWhatsAppNumber,
 } from './formatters';
 
-export const DEFAULT_REMINDER_TEMPLATE = `Assalamu Alaikum,
+const LEGACY_ENGLISH_REMINDER_TEMPLATE = `Assalamu Alaikum,
 
 Dear {{member_name}},
 
@@ -20,30 +21,57 @@ Thank you for your valuable cooperation.
 
 Chundamanna Mahallu Kshemanidhi Committee.`;
 
+export const DEFAULT_REMINDER_TEMPLATE = `*അറിയിപ്പ്*
+
+പ്രിയ {{serial_number}}. {{member_name}},
+
+ഇന്ന് {{today_date}}. {{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ (₹{{minimum_amount}}) പെട്ടെന്ന് അടച്ചു തീർക്കുക.
+
+{{balance_note}}
+
+NB: Gpay ചെയ്യുകയാണെങ്കിൽ ഗ്രൂപ്പിൽ വിട്ട QR Code ഉപയോഗിച്ച് മാത്രം Payment ചെയ്യുക.
+
+ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി.`;
+
+export function resolveReminderTemplate(template: string | undefined | null): string {
+  const trimmed = template?.trim() ?? '';
+  if (!trimmed || trimmed === LEGACY_ENGLISH_REMINDER_TEMPLATE.trim()) {
+    return DEFAULT_REMINDER_TEMPLATE;
+  }
+  return trimmed;
+}
+
 export interface ReminderTemplateParams {
+  serialNumber?: string;
   memberName: string;
   minimumAmount: number;
   monthLabel: string;
   deadline: string;
   paidSoFar: number;
   remainingBalance: number;
+  todayDate?: string;
 }
 
 export function buildReminderMessage(
   template: string | undefined,
   params: ReminderTemplateParams
 ): string {
-  const activeTemplate = (template && template.trim()) || DEFAULT_REMINDER_TEMPLATE;
+  const activeTemplate = resolveReminderTemplate(template);
+  const todayStr = params.todayDate ?? formatDate(new Date());
   const balanceNote =
     params.paidSoFar > 0
-      ? `Paid so far: ${formatINR(params.paidSoFar)} | Remaining balance: ${formatINR(params.remainingBalance)}.`
+      ? `ഇതുവരെ അടച്ചത്: ${formatINR(params.paidSoFar)} | ബാക്കി അടയ്ക്കാനുള്ളത്: ${formatINR(params.remainingBalance)}.`
       : '';
 
   const populated = activeTemplate
+    .replaceAll('{{serial_number}}', params.serialNumber ?? '')
     .replaceAll('{{member_name}}', params.memberName)
+    .replaceAll('{{today_date}}', todayStr)
     .replaceAll('{{minimum_amount}}', String(params.minimumAmount))
     .replaceAll('{{month_label}}', params.monthLabel)
     .replaceAll('{{deadline}}', params.deadline)
+    .replaceAll('{{paid_so_far}}', formatINR(params.paidSoFar))
+    .replaceAll('{{remaining_balance}}', formatINR(params.remainingBalance))
     .replaceAll('{{balance_note}}', balanceNote);
 
   return populated.replace(/\n{3,}/g, '\n\n').trim();

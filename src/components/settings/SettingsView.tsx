@@ -16,6 +16,7 @@ import type { Organiser, OrganiserRole } from '../../types/database';
 import { formatDateTime } from '../../utils/formatters';
 import { exportFullBackupJSON, exportMembersToExcel } from '../../utils/exports';
 import { getMonthLabel } from '../../utils/periods';
+import { DEFAULT_REMINDER_TEMPLATE, resolveReminderTemplate } from '../../utils/whatsapp';
 
 export function SettingsView() {
   const {
@@ -36,7 +37,7 @@ export function SettingsView() {
     signOut,
   } = useApp();
 
-  const [section, setSection] = useState<'org' | 'organisers' | 'periods' | 'logs'>('org');
+  const [section, setSection] = useState<'org' | 'organisers' | 'periods' | 'logs'>('organisers');
 
   // Organisation settings form
   const [orgName, setOrgName] = useState(settings.organisation_name);
@@ -45,7 +46,9 @@ export function SettingsView() {
     String(settings.default_minimum_contribution)
   );
   const [deadlineText, setDeadlineText] = useState(settings.payment_deadline_text);
-  const [reminderTemplate, setReminderTemplate] = useState(settings.reminder_template);
+  const [reminderTemplate, setReminderTemplate] = useState(() =>
+    resolveReminderTemplate(settings.reminder_template)
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Organiser management form
@@ -62,7 +65,7 @@ export function SettingsView() {
     setSubtitle(settings.subtitle);
     setMinContribution(String(settings.default_minimum_contribution));
     setDeadlineText(settings.payment_deadline_text);
-    setReminderTemplate(settings.reminder_template);
+    setReminderTemplate(resolveReminderTemplate(settings.reminder_template));
   }, [settings]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -169,8 +172,8 @@ export function SettingsView() {
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80">
         {[
-          { id: 'org', label: 'Organisation & Backup', icon: Building2 },
           { id: 'organisers', label: 'Organisers', icon: Users },
+          { id: 'org', label: 'Organisation & Backup', icon: Building2 },
           { id: 'periods', label: 'Month Closing', icon: Lock },
           { id: 'logs', label: `Audit Logs (${activityLogs.length})`, icon: ClipboardList },
         ].map((tab) => {
@@ -291,20 +294,32 @@ export function SettingsView() {
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                WhatsApp Reminder Message Template
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-600">
+                  WhatsApp Reminder Message Template (Malayalam / English)
+                </label>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setReminderTemplate(DEFAULT_REMINDER_TEMPLATE)}
+                    className="text-[11px] font-bold text-blue-600 hover:underline"
+                  >
+                    Use Default Malayalam Template
+                  </button>
+                )}
+              </div>
               <textarea
-                rows={8}
+                rows={9}
                 disabled={!isSuperAdmin}
                 value={reminderTemplate}
                 onChange={(e) => setReminderTemplate(e.target.value)}
                 className="w-full p-3.5 rounded-2xl border border-slate-200 disabled:bg-slate-50 text-xs sm:text-sm font-sans leading-relaxed"
               />
               <p className="text-[11px] text-slate-500 mt-1">
-                Placeholders: <code>{'{{member_name}}'}</code>,{' '}
-                <code>{'{{minimum_amount}}'}</code>, <code>{'{{month_label}}'}</code>,{' '}
-                <code>{'{{deadline}}'}</code>, <code>{'{{balance_note}}'}</code>
+                Placeholders: <code>{'{{serial_number}}'}</code>, <code>{'{{member_name}}'}</code>,{' '}
+                <code>{'{{today_date}}'}</code>, <code>{'{{month_label}}'}</code>,{' '}
+                <code>{'{{minimum_amount}}'}</code>, <code>{'{{balance_note}}'}</code>,{' '}
+                <code>{'{{deadline}}'}</code>
               </p>
             </div>
 
@@ -364,6 +379,50 @@ export function SettingsView() {
 
       {section === 'organisers' && (
         <div className="space-y-4">
+          <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-100 text-sm font-extrabold text-slate-900">
+              Committee Team ({organisers.length})
+            </div>
+            <div className="divide-y divide-slate-100">
+              {organisers.map((org) => (
+                <div
+                  key={org.id}
+                  className="p-4 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="font-bold text-sm text-slate-900">{org.full_name}</div>
+                    <div className="text-xs text-slate-500">
+                      {org.email} {org.mobile_number ? `• ${org.mobile_number}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold uppercase">
+                      {org.role.replace('_', ' ')}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        org.is_active
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {org.is_active ? 'Active' : 'Disabled'}
+                    </span>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => startEditOrganiser(org)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {isSuperAdmin && (
             <form
               onSubmit={handleSaveOrganiser}
@@ -444,50 +503,6 @@ export function SettingsView() {
               </div>
             </form>
           )}
-
-          <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-100 text-sm font-extrabold text-slate-900">
-              Committee Team ({organisers.length})
-            </div>
-            <div className="divide-y divide-slate-100">
-              {organisers.map((org) => (
-                <div
-                  key={org.id}
-                  className="p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div>
-                    <div className="font-bold text-sm text-slate-900">{org.full_name}</div>
-                    <div className="text-xs text-slate-500">
-                      {org.email} {org.mobile_number ? `• ${org.mobile_number}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-bold uppercase">
-                      {org.role.replace('_', ' ')}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        org.is_active
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {org.is_active ? 'Active' : 'Disabled'}
-                    </span>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => startEditOrganiser(org)}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
-                      >
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 

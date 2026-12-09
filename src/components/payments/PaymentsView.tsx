@@ -15,6 +15,7 @@ import { useApp } from '../../context/AppContext';
 import type { Member, Payment } from '../../types/database';
 import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
 import {
+  formatDate,
   formatDateTime,
   formatINR,
   getShortOrganiserName,
@@ -411,13 +412,17 @@ export function PaymentsView({
                   payments: memberMonthTxs,
                 } = status;
 
+                const verifiedTxs = memberMonthTxs.filter(
+                  (p) => !p.is_reversed && p.verification_status === 'verified'
+                );
                 const shortOrganisers = Array.from(
                   new Set(
-                    memberMonthTxs
-                      .filter((p) => !p.is_reversed && p.verification_status === 'verified' && p.recorded_by_name)
+                    verifiedTxs
+                      .filter((p) => p.recorded_by_name)
                       .map((p) => getShortOrganiserName(p.recorded_by_name))
                   )
                 ).join(', ');
+                const latestPaidDate = verifiedTxs[0]?.payment_date ?? null;
 
                 const badge =
                   classification === 'paid'
@@ -428,10 +433,17 @@ export function PaymentsView({
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-red-100 text-red-700';
 
+                const cardStyle =
+                  classification === 'paid'
+                    ? 'bg-emerald-50/75 border-emerald-200'
+                    : classification === 'inactive'
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'bg-rose-50/65 border-rose-200';
+
                 return (
                   <div
                     key={member.id}
-                    className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                    className={`rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${cardStyle}`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -470,6 +482,11 @@ export function PaymentsView({
                             </strong>
                           </span>
                         )}
+                        {classification === 'paid' && latestPaidDate && (
+                          <span className="text-[11px] text-emerald-700/85 font-medium tabular-nums">
+                            Paid on {formatDate(latestPaidDate)}
+                          </span>
+                        )}
                         {pendingVerificationTotal > 0 && (
                           <span className="text-amber-700 font-semibold">
                             Pending verification: {formatINR(pendingVerificationTotal)}
@@ -493,7 +510,11 @@ export function PaymentsView({
                         <button
                           type="button"
                           onClick={() => onRecordPayment(member)}
-                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                          className={`px-3.5 py-2 rounded-xl text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs ${
+                            classification === 'paid'
+                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                              : 'bg-blue-600 hover:bg-blue-700'
+                          }`}
                         >
                           <IndianRupee className="w-3.5 h-3.5" />
                           Record Payment

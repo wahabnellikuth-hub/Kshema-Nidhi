@@ -14,7 +14,6 @@ import { useApp } from '../../context/AppContext';
 import type { Member, MemberMonthlyStatus } from '../../types/database';
 import { computeMemberMonthlyStatuses } from '../../utils/calculations';
 import {
-  formatDate,
   formatINR,
   getShortOrganiserName,
   normalizeMobileNumber,
@@ -259,7 +258,6 @@ export function MembersView({
                           <Phone className="w-3.5 h-3.5" />
                           {member.mobile_number}
                         </a>
-                        <span>Reg: {formatDate(member.registration_date)}</span>
                       </div>
                       {!member.is_active && member.inactive_reason && (
                         <p className="text-xs text-slate-500 mt-1 italic">
