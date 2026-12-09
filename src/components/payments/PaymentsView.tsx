@@ -1,0 +1,518 @@
+import { useMemo, useState } from 'react';
+import {
+  Search,
+  IndianRupee,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  History,
+  BarChart3,
+  ListChecks,
+  Copy,
+  Check,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type { Member, Payment } from '../../types/database';
+import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import {
+  formatDateTime,
+  formatINR,
+  getShortOrganiserName,
+  normalizeMobileNumber,
+} from '../../utils/formatters';
+import { getMonthLabel } from '../../utils/periods';
+import { buildCategoryMembersWhatsAppText } from '../../utils/whatsapp';
+import { MonthSelector } from '../common/MonthSelector';
+import { MonthlyReportsPanel } from '../reports/MonthlyReportsPanel';
+
+interface PaymentsViewProps {
+  onRecordPayment: (member: Member) => void;
+  onEditPayment: (member: Member, payment: Payment) => void;
+  onViewHistory: (member: Member) => void;
+}
+
+export function PaymentsView({
+  onRecordPayment,
+  onEditPayment,
+  onViewHistory,
+}: PaymentsViewProps) {
+  const {
+    members,
+    payments,
+    selectedPeriod,
+    selectedPeriodKey,
+    selectedYear,
+    selectedMonth,
+    settings,
+    canEdit,
+    verifyPayment,
+    showToast,
+  } = useApp();
+
+  const [subTab, setSubTab] = useState<'tracking' | 'transactions' | 'reports'>('tracking');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'partial' | 'paid' | 'inactive'>('all');
+  const [copiedCategory, setCopiedCategory] = useState<'paid' | 'pending' | 'all' | null>(null);
+
+  const minimumAmount = Number(
+    selectedPeriod?.minimum_amount ?? settings.default_minimum_contribution ?? 200
+  );
+
+  const periodPayments = useMemo(() => {
+    if (!selectedPeriod) return [];
+    return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
+  }, [payments, selectedPeriod]);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, Member>();
+    for (const m of members) map.set(m.id, m);
+    return map;
+  }, [members]);
+
+  const statuses = useMemo(
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
+    [members, minimumAmount, periodPayments]
+  );
+
+  const summary = useMemo(
+    () =>
+      computeMonthlySummary(members, periodPayments, {
+        period_key: selectedPeriodKey,
+        minimum_amount: minimumAmount,
+      }),
+    [members, minimumAmount, periodPayments, selectedPeriodKey]
+  );
+
+  const monthLabel = getMonthLabel(selectedYear, selectedMonth);
+
+  const handleCopyList = async (category: 'paid' | 'pending' | 'all') => {
+    const text = buildCategoryMembersWhatsAppText({
+      category,
+      monthLabel,
+      statuses,
+      totalActiveMembers: summary.totalActiveMembers,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCategory(category);
+      showToast(
+        'success',
+        category === 'all'
+          ? 'Complete members status list copied for WhatsApp.'
+          : `${category === 'paid' ? 'Paid' : 'Pending'} members list copied for WhatsApp.`
+      );
+      window.setTimeout(() => setCopiedCategory(null), 2000);
+    } catch {
+      showToast('error', 'Clipboard copy was blocked by the browser.');
+    }
+  };
+
+  const pendingVerificationPayments = useMemo(
+    () => periodPayments.filter((p) => !p.is_reversed && p.verification_status === 'pending'),
+    [periodPayments]
+  );
+
+  const filteredStatuses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const qDigits = normalizeMobileNumber(searchQuery);
+
+    return statuses.filter((s) => {
+      if (statusFilter === 'pending' && s.classification !== 'pending') return false;
+      if (statusFilter === 'partial' && !s.isPartial) return false;
+      if (statusFilter === 'paid' && s.classification !== 'paid') return false;
+      if (statusFilter === 'inactive' && s.classification !== 'inactive') return false;
+
+      if (!q) return true;
+      return (
+        s.member.full_name.toLowerCase().includes(q) ||
+        s.member.serial_number.toLowerCase().includes(q) ||
+        s.member.mobile_number.includes(q) ||
+        (qDigits.length >= 3 && s.member.mobile_number.includes(qDigits))
+      );
+    });
+  }, [searchQuery, statusFilter, statuses]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">Payments & Reports</h1>
+          <p className="text-xs text-slate-500">
+            Minimum monthly contribution: {formatINR(minimumAmount)} • Multiple instalments supported
+          </p>
+        </div>
+
+        <div className="flex rounded-2xl bg-white border border-slate-200 p-1 shadow-2xs self-start">
+          <button
+            type="button"
+            onClick={() => setSubTab('tracking')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              subTab === 'tracking' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            Tracking
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('transactions')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              subTab === 'transactions' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            Log ({periodPayments.length})
+            {pendingVerificationPayments.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[10px]">
+                {pendingVerificationPayments.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('reports')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              subTab === 'reports' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            Reports
+          </button>
+        </div>
+      </div>
+
+      <MonthSelector />
+
+      {subTab === 'reports' ? (
+        <MonthlyReportsPanel />
+      ) : subTab === 'transactions' ? (
+        <div className="space-y-3">
+          {pendingVerificationPayments.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2">
+              <h3 className="text-sm font-bold text-amber-900">
+                Pending Verification ({pendingVerificationPayments.length})
+              </h3>
+              <p className="text-xs text-amber-800">
+                These payments are not counted in totals until verified by an organiser.
+              </p>
+            </div>
+          )}
+
+          {periodPayments.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+              No transactions recorded for this month yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {periodPayments.map((payment) => {
+                const member = memberMap.get(payment.member_id);
+                const badge = payment.is_reversed
+                  ? 'bg-slate-200 text-slate-700'
+                  : payment.verification_status === 'verified'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : payment.verification_status === 'pending'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-red-100 text-red-700';
+
+                return (
+                  <div
+                    key={payment.id}
+                    className="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 tabular-nums">
+                          #{member?.serial_number ?? '-'}
+                        </span>
+                        <span className="font-bold text-sm text-slate-900 truncate">
+                          {member?.full_name ?? 'Unknown Member'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1">
+                        {formatDateTime(payment.payment_date)} • {payment.payment_mode} • By{' '}
+                        {payment.recorded_by_name}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-sm text-slate-900 tabular-nums">
+                        {formatINR(Number(payment.amount))}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badge}`}>
+                        {payment.is_reversed
+                          ? 'REVERSED'
+                          : payment.verification_status.toUpperCase()}
+                      </span>
+
+                      {canEdit && !payment.is_reversed && selectedPeriod?.status !== 'closed' && (
+                        <div className="flex items-center gap-1 ml-1">
+                          {payment.verification_status !== 'verified' && (
+                            <button
+                              type="button"
+                              onClick={() => void verifyPayment(payment.id, 'verified')}
+                              className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                              title="Verify"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {payment.verification_status === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => void verifyPayment(payment.id, 'rejected')}
+                              className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+                              title="Reject"
+                            >
+                              <XCircle className="w-4 h-4" />
+                            </button>
+                          )}
+                          {member && (
+                            <button
+                              type="button"
+                              onClick={() => onEditPayment(member, payment)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                            >
+                              Edit
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {/* Quick Mini Summary */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+              <div className="text-[11px] font-semibold text-emerald-800">Collected</div>
+              <div className="text-base sm:text-lg font-extrabold text-emerald-700 tabular-nums">
+                {formatINR(summary.totalCollected)}
+              </div>
+            </div>
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold text-blue-800">Paid</span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyList('paid')}
+                  className="p-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-700 transition-colors"
+                  title="Copy Paid Members list for WhatsApp"
+                  aria-label="Copy Paid Members list for WhatsApp"
+                >
+                  {copiedCategory === 'paid' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+              <div className="text-base sm:text-lg font-extrabold text-blue-700 tabular-nums">
+                {summary.paidMembersCount} / {summary.totalActiveMembers}
+              </div>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-3">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold text-red-800">Pending</span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyList('pending')}
+                  className="p-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 transition-colors"
+                  title="Copy Pending Members list for WhatsApp"
+                  aria-label="Copy Pending Members list for WhatsApp"
+                >
+                  {copiedCategory === 'pending' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+              <div className="text-base sm:text-lg font-extrabold text-red-600 tabular-nums">
+                {summary.pendingMembersCount}
+              </div>
+            </div>
+          </div>
+
+          {/* Search & Filter */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search member by name, serial number, or mobile..."
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'pending', label: `Pending (${summary.pendingMembersCount})` },
+                    { id: 'partial', label: `Partial (${summary.partialMembersCount})` },
+                    { id: 'paid', label: `Paid (${summary.paidMembersCount})` },
+                    { id: 'inactive', label: `Inactive (${summary.inactiveMembersCount})` },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setStatusFilter(chip.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      statusFilter === chip.id
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyList('all')}
+                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                title="Copy complete order-wise members status for WhatsApp"
+              >
+                {copiedCategory === 'all' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedCategory === 'all' ? 'Copied All' : 'Copy All Status'}
+              </button>
+            </div>
+          </div>
+
+          {filteredStatuses.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+              No matching members for this filter.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredStatuses.map((status) => {
+                const {
+                  member,
+                  verifiedTotal,
+                  pendingVerificationTotal,
+                  remainingBalance,
+                  classification,
+                  isPartial,
+                  instalmentCount,
+                  payments: memberMonthTxs,
+                } = status;
+
+                const shortOrganisers = Array.from(
+                  new Set(
+                    memberMonthTxs
+                      .filter((p) => !p.is_reversed && p.verification_status === 'verified' && p.recorded_by_name)
+                      .map((p) => getShortOrganiserName(p.recorded_by_name))
+                  )
+                ).join(', ');
+
+                const badge =
+                  classification === 'paid'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : classification === 'inactive'
+                      ? 'bg-slate-200 text-slate-600'
+                      : isPartial
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-red-100 text-red-700';
+
+                return (
+                  <div
+                    key={member.id}
+                    className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-800 font-extrabold text-xs tabular-nums">
+                          #{member.serial_number}
+                        </span>
+                        <span className="font-bold text-slate-900 text-sm sm:text-base">
+                          {member.full_name}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badge}`}>
+                          {classification === 'paid'
+                            ? 'PAID'
+                            : classification === 'inactive'
+                              ? 'INACTIVE'
+                              : isPartial
+                                ? 'PARTIAL'
+                                : 'PENDING'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-600">
+                        <span>
+                          Verified:{' '}
+                          <strong className="text-emerald-700 tabular-nums">
+                            {formatINR(verifiedTotal)}
+                          </strong>
+                          {instalmentCount > 1 && (
+                            <span className="text-slate-400"> ({instalmentCount} instalments)</span>
+                          )}
+                        </span>
+                        {classification === 'pending' && (
+                          <span>
+                            Remaining:{' '}
+                            <strong className="text-red-600 tabular-nums">
+                              {formatINR(remainingBalance)}
+                            </strong>
+                          </span>
+                        )}
+                        {pendingVerificationTotal > 0 && (
+                          <span className="text-amber-700 font-semibold">
+                            Pending verification: {formatINR(pendingVerificationTotal)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onViewHistory(member)}
+                        className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <History className="w-3.5 h-3.5" />
+                        History
+                      </button>
+
+                      {canEdit && member.is_active && selectedPeriod?.status !== 'closed' && (
+                        <button
+                          type="button"
+                          onClick={() => onRecordPayment(member)}
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                        >
+                          <IndianRupee className="w-3.5 h-3.5" />
+                          Record Payment
+                        </button>
+                      )}
+                      </div>
+                      {shortOrganisers && (
+                        <span className="text-[10px] font-medium text-slate-400 leading-none">
+                          by {shortOrganisers}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

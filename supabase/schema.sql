@@ -1,0 +1,476 @@
+-- ============================================================================
+-- CHUNDAMANNA MAHALLU KSHEMANIDHI MANAGEMENT SYSTEM
+-- Supabase PostgreSQL Schema, Triggers, Indexes & Row Level Security
+-- Established: April 2026
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- Private non-exposed schema for SECURITY DEFINER RLS helpers
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 1. ORGANISERS
+-- ----------------------------------------------------------------------------
+create table if not exists public.organisers (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid unique references auth.users(id) on delete set null,
+  full_name text not null,
+  email text not null unique,
+  mobile_number text,
+  role text not null default 'organiser' check (role in ('super_admin', 'organiser', 'viewer')),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_organisers_auth_user_id on public.organisers(auth_user_id);
+create index if not exists idx_organisers_email on public.organisers(lower(email));
+
+-- ----------------------------------------------------------------------------
+-- 2. MEMBERS
+-- ----------------------------------------------------------------------------
+create table if not exists public.members (
+  id uuid primary key default gen_random_uuid(),
+  serial_number text not null unique,
+  full_name text not null,
+  mobile_number text not null,
+  registration_date date not null default current_date,
+  is_active boolean not null default true,
+  inactive_reason text,
+  created_by uuid references public.organisers(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_members_serial_number on public.members(serial_number);
+create index if not exists idx_members_mobile_number on public.members(mobile_number);
+create index if not exists idx_members_is_active on public.members(is_active);
+create index if not exists idx_members_full_name on public.members(full_name);
+
+-- ----------------------------------------------------------------------------
+-- 3. MONTHLY PERIODS (Starts April 2026)
+-- ----------------------------------------------------------------------------
+create table if not exists public.monthly_periods (
+  id uuid primary key default gen_random_uuid(),
+  year integer not null check (year >= 2026),
+  month integer not null check (month between 1 and 12),
+  period_key text not null unique,
+  minimum_amount numeric(10, 2) not null default 200.00 check (minimum_amount > 0),
+  status text not null default 'open' check (status in ('open', 'closed')),
+  closed_at timestamptz,
+  closed_by uuid references public.organisers(id) on delete set null,
+  notes text,
+  created_at timestamptz not null default now(),
+  constraint chk_kshemanidhi_start_april_2026 check (year > 2026 or (year = 2026 and month >= 4))
+);
+
+create index if not exists idx_monthly_periods_year_month on public.monthly_periods(year, month);
+
+-- ----------------------------------------------------------------------------
+-- 4. PAYMENTS (Supports multiple instalments, verification, and reversals)
+-- ----------------------------------------------------------------------------
+create table if not exists public.payments (
+  id uuid primary key default gen_random_uuid(),
+  member_id uuid not null references public.members(id) on delete restrict,
+  monthly_period_id uuid not null references public.monthly_periods(id) on delete restrict,
+  amount numeric(10, 2) not null check (amount > 0),
+  payment_mode text not null check (payment_mode in ('UPI', 'Cash')),
+  payment_date timestamptz not null default now(),
+  verification_status text not null default 'verified' check (verification_status in ('verified', 'pending', 'rejected')),
+  recorded_by uuid references public.organisers(id) on delete set null,
+  recorded_by_name text not null default '',
+  verified_by uuid references public.organisers(id) on delete set null,
+  verified_at timestamptz,
+  notes text,
+  client_request_id text unique,
+  is_reversed boolean not null default false,
+  reversed_by uuid references public.organisers(id) on delete set null,
+  reversed_at timestamptz,
+  reversal_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_payments_period_member on public.payments(monthly_period_id, member_id);
+create index if not exists idx_payments_member_id on public.payments(member_id);
+create index if not exists idx_payments_payment_date on public.payments(payment_date);
+create index if not exists idx_payments_status on public.payments(verification_status, is_reversed);
+
+-- ----------------------------------------------------------------------------
+-- 5. ACTIVITY LOGS (Immutable audit trail)
+-- ----------------------------------------------------------------------------
+create table if not exists public.activity_logs (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid references public.organisers(id) on delete set null,
+  actor_name text not null,
+  actor_role text,
+  action text not null,
+  entity_type text not null,
+  entity_id text,
+  summary text not null,
+  old_data jsonb,
+  new_data jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_activity_logs_created_at on public.activity_logs(created_at desc);
+create index if not exists idx_activity_logs_entity on public.activity_logs(entity_type, entity_id);
+
+-- ----------------------------------------------------------------------------
+-- 6. REMINDER LOGS
+-- ----------------------------------------------------------------------------
+create table if not exists public.reminder_logs (
+  id uuid primary key default gen_random_uuid(),
+  member_id uuid not null references public.members(id) on delete cascade,
+  monthly_period_id uuid not null references public.monthly_periods(id) on delete cascade,
+  sent_by uuid references public.organisers(id) on delete set null,
+  sent_by_name text not null,
+  channel text not null default 'whatsapp_link',
+  message_text text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_reminder_logs_period_member on public.reminder_logs(monthly_period_id, member_id);
+
+-- ----------------------------------------------------------------------------
+-- 7. ORGANISATION SETTINGS (Singleton row id = 1)
+-- ----------------------------------------------------------------------------
+create table if not exists public.organisation_settings (
+  id integer primary key default 1 check (id = 1),
+  organisation_name text not null default 'CHUNDAMANNA MAHALLU KSHEMANIDHI',
+  subtitle text not null default 'A Collective Initiative for the Well-being of Our Village.',
+  established_label text not null default 'April 2026',
+  logo_url text,
+  banner_url text,
+  default_minimum_contribution numeric(10, 2) not null default 200.00 check (default_minimum_contribution > 0),
+  payment_deadline_text text not null default '1st–10th',
+  reminder_template text not null default E'Assalamu Alaikum,\n\nDear {{member_name}},\n\nThis is a gentle reminder regarding your monthly Kshemanidhi contribution of Chundamanna Mahallu.\n\nKindly complete your minimum contribution of ₹{{minimum_amount}} for {{month_label}} within the {{deadline}} of this month.\n\n{{balance_note}}\n\nThank you for your valuable cooperation.\n\nChundamanna Mahallu Kshemanidhi Committee.',
+  updated_at timestamptz not null default now(),
+  updated_by uuid references public.organisers(id) on delete set null
+);
+
+insert into public.organisation_settings (id)
+values (1)
+on conflict (id) do nothing;
+
+insert into public.monthly_periods (year, month, period_key, minimum_amount, status)
+values (2026, 4, '2026-04', 200.00, 'open')
+on conflict (period_key) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- HELPER FUNCTIONS & TRIGGERS
+-- ----------------------------------------------------------------------------
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_organisers_updated_at on public.organisers;
+create trigger trg_organisers_updated_at
+  before update on public.organisers
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_members_updated_at on public.members;
+create trigger trg_members_updated_at
+  before update on public.members
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_payments_updated_at on public.payments;
+create trigger trg_payments_updated_at
+  before update on public.payments
+  for each row execute function public.set_updated_at();
+
+-- Private SECURITY DEFINER helpers (non-exposed schema, checks auth.uid() explicitly)
+create or replace function private.current_organiser_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select id from public.organisers
+  where auth_user_id = (select auth.uid())
+    and (select auth.uid()) is not null
+    and is_active = true
+  limit 1;
+$$;
+
+create or replace function private.current_organiser_role()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select role from public.organisers
+  where auth_user_id = (select auth.uid())
+    and (select auth.uid()) is not null
+    and is_active = true
+  limit 1;
+$$;
+
+create or replace function private.is_active_organiser()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists(
+    select 1 from public.organisers
+    where auth_user_id = (select auth.uid())
+      and (select auth.uid()) is not null
+      and is_active = true
+  );
+$$;
+
+revoke all on function private.current_organiser_id() from public, anon;
+revoke all on function private.current_organiser_role() from public, anon;
+revoke all on function private.is_active_organiser() from public, anon;
+grant execute on function private.current_organiser_id() to authenticated;
+grant execute on function private.current_organiser_role() to authenticated;
+grant execute on function private.is_active_organiser() to authenticated;
+
+-- Automatically link auth.users to pre-invited organisers row on sign-up,
+-- or promote the very first registered user to super_admin if organisers table is empty.
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  existing_count integer;
+begin
+  update public.organisers
+  set auth_user_id = new.id
+  where lower(email) = lower(new.email)
+    and auth_user_id is null;
+
+  if not found then
+    select count(*) into existing_count from public.organisers;
+    if existing_count = 0 then
+      insert into public.organisers (auth_user_id, full_name, email, role, is_active)
+      values (
+        new.id,
+        coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+        new.email,
+        'super_admin',
+        true
+      );
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created_link_organiser on auth.users;
+create trigger on_auth_user_created_link_organiser
+  after insert on auth.users
+  for each row execute function public.handle_new_auth_user();
+
+-- Ensure closed monthly periods cannot receive new or modified payments
+create or replace function public.enforce_open_monthly_period()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  period_status text;
+begin
+  select status into period_status
+  from public.monthly_periods
+  where id = new.monthly_period_id;
+
+  if period_status = 'closed' then
+    raise exception 'Cannot modify payments in a closed monthly period.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_payments_open_period on public.payments;
+create trigger trg_payments_open_period
+  before insert or update on public.payments
+  for each row execute function public.enforce_open_monthly_period();
+
+-- ----------------------------------------------------------------------------
+-- ROW LEVEL SECURITY (RLS) POLICIES
+-- ----------------------------------------------------------------------------
+alter table public.organisers enable row level security;
+alter table public.members enable row level security;
+alter table public.monthly_periods enable row level security;
+alter table public.payments enable row level security;
+alter table public.activity_logs enable row level security;
+alter table public.reminder_logs enable row level security;
+alter table public.organisation_settings enable row level security;
+
+-- ORGANISERS
+drop policy if exists "Organisers readable by active team" on public.organisers;
+create policy "Organisers readable by active team"
+  on public.organisers for select
+  to authenticated
+  using (private.is_active_organiser() or auth_user_id = (select auth.uid()));
+
+drop policy if exists "Super admins manage organisers" on public.organisers;
+create policy "Super admins manage organisers"
+  on public.organisers for all
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin')
+  with check (private.current_organiser_role() = 'super_admin');
+
+-- MEMBERS
+drop policy if exists "Active team can view members" on public.members;
+create policy "Active team can view members"
+  on public.members for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can insert members" on public.members;
+create policy "Organisers and admins can insert members"
+  on public.members for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Organisers and admins can update members" on public.members;
+create policy "Organisers and admins can update members"
+  on public.members for update
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'))
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Only super admins can delete members" on public.members;
+drop policy if exists "Organisers and admins can delete members" on public.members;
+create policy "Organisers and admins can delete members"
+  on public.members for delete
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+-- MONTHLY PERIODS
+drop policy if exists "Active team can view monthly periods" on public.monthly_periods;
+create policy "Active team can view monthly periods"
+  on public.monthly_periods for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can create open periods" on public.monthly_periods;
+create policy "Organisers and admins can create open periods"
+  on public.monthly_periods for insert
+  to authenticated
+  with check (
+    private.current_organiser_role() in ('super_admin', 'organiser')
+    and status = 'open'
+  );
+
+drop policy if exists "Only super admins can update or close monthly periods" on public.monthly_periods;
+drop policy if exists "Organisers and admins can update or close monthly periods" on public.monthly_periods;
+create policy "Organisers and admins can update or close monthly periods"
+  on public.monthly_periods for update
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'))
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+-- PAYMENTS (No DELETE policy: financial records cannot be deleted by organisers; use reversal instead)
+drop policy if exists "Active team can view payments" on public.payments;
+create policy "Active team can view payments"
+  on public.payments for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can record payments" on public.payments;
+create policy "Organisers and admins can record payments"
+  on public.payments for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+drop policy if exists "Organisers and admins can update/verify/reverse payments" on public.payments;
+create policy "Organisers and admins can update/verify/reverse payments"
+  on public.payments for update
+  to authenticated
+  using (private.current_organiser_role() in ('super_admin', 'organiser'))
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+-- ACTIVITY LOGS (Append-only for active team, readable by active team)
+drop policy if exists "Active team can view activity logs" on public.activity_logs;
+create policy "Active team can view activity logs"
+  on public.activity_logs for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can insert activity logs" on public.activity_logs;
+create policy "Organisers and admins can insert activity logs"
+  on public.activity_logs for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+-- REMINDER LOGS
+drop policy if exists "Active team can view reminder logs" on public.reminder_logs;
+create policy "Active team can view reminder logs"
+  on public.reminder_logs for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Organisers and admins can insert reminder logs" on public.reminder_logs;
+create policy "Organisers and admins can insert reminder logs"
+  on public.reminder_logs for insert
+  to authenticated
+  with check (private.current_organiser_role() in ('super_admin', 'organiser'));
+
+-- ORGANISATION SETTINGS
+drop policy if exists "Active team can view settings" on public.organisation_settings;
+create policy "Active team can view settings"
+  on public.organisation_settings for select
+  to authenticated
+  using (private.is_active_organiser());
+
+drop policy if exists "Only super admins can update settings" on public.organisation_settings;
+create policy "Only super admins can update settings"
+  on public.organisation_settings for update
+  to authenticated
+  using (private.current_organiser_role() = 'super_admin')
+  with check (private.current_organiser_role() = 'super_admin');
+
+-- Explicit role grants for Supabase Data API (RLS enforces row access)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
+-- Optional Storage bucket for Logo and Banner uploads
+insert into storage.buckets (id, name, public)
+values ('branding', 'branding', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Public read branding" on storage.objects;
+create policy "Public read branding"
+  on storage.objects for select
+  using (bucket_id = 'branding');
+
+drop policy if exists "Super admin upload branding" on storage.objects;
+create policy "Super admin upload branding"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'branding' and private.current_organiser_role() = 'super_admin');
+
+drop policy if exists "Super admin update branding" on storage.objects;
+create policy "Super admin update branding"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'branding' and private.current_organiser_role() = 'super_admin')
+  with check (bucket_id = 'branding' and private.current_organiser_role() = 'super_admin');
+
+drop policy if exists "Super admin delete branding" on storage.objects;
+create policy "Super admin delete branding"
+  on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'branding' and private.current_organiser_role() = 'super_admin');

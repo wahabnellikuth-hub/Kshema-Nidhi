@@ -1,0 +1,364 @@
+import { useMemo, useState } from 'react';
+import {
+  Search,
+  UserPlus,
+  FileUp,
+  Download,
+  Phone,
+  Edit3,
+  IndianRupee,
+  History,
+  Users,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type { Member, MemberMonthlyStatus } from '../../types/database';
+import { computeMemberMonthlyStatuses } from '../../utils/calculations';
+import {
+  formatDate,
+  formatINR,
+  getShortOrganiserName,
+  normalizeMobileNumber,
+} from '../../utils/formatters';
+import { exportMembersToExcel } from '../../utils/exports';
+import { MonthSelector } from '../common/MonthSelector';
+import { MemberFormModal } from './MemberFormModal';
+import { PdfImportModal } from './PdfImportModal';
+
+interface MembersViewProps {
+  onRecordPaymentForMember: (member: Member) => void;
+  onViewMemberHistory: (member: Member) => void;
+}
+
+export function MembersView({
+  onRecordPaymentForMember,
+  onViewMemberHistory,
+}: MembersViewProps) {
+  const {
+    members,
+    payments,
+    selectedPeriod,
+    settings,
+    canEdit,
+  } = useApp();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'pending'>('all');
+
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+
+  const minimumAmount = Number(
+    selectedPeriod?.minimum_amount ?? settings.default_minimum_contribution ?? 200
+  );
+
+  const periodPayments = useMemo(() => {
+    if (!selectedPeriod) return [];
+    return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
+  }, [payments, selectedPeriod]);
+
+  const memberStatuses: MemberMonthlyStatus[] = useMemo(
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
+    [members, minimumAmount, periodPayments]
+  );
+
+  const filteredStatuses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const qDigits = normalizeMobileNumber(searchQuery);
+
+    return memberStatuses.filter((item) => {
+      const { member, classification } = item;
+      if (activeFilter === 'active' && !member.is_active) return false;
+      if (activeFilter === 'inactive' && member.is_active) return false;
+
+      if (paymentFilter === 'paid' && classification !== 'paid') return false;
+      if (paymentFilter === 'pending' && classification !== 'pending') return false;
+
+      if (!q) return true;
+      const matchesName = member.full_name.toLowerCase().includes(q);
+      const matchesSerial = member.serial_number.toLowerCase().includes(q);
+      const matchesMobile =
+        member.mobile_number.includes(q) || (qDigits.length >= 3 && member.mobile_number.includes(qDigits));
+
+      return matchesName || matchesSerial || matchesMobile;
+    });
+  }, [activeFilter, memberStatuses, paymentFilter, searchQuery]);
+
+  const suggestedSerial = useMemo(() => {
+    const numericSerials = members
+      .map((m) => Number(m.serial_number))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (numericSerials.length === 0) return String(members.length + 1);
+    return String(Math.max(...numericSerials) + 1);
+  }, [members]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">Members Management</h1>
+          <p className="text-xs text-slate-500">
+            Registered Mahallu members ({members.length} total •{' '}
+            {members.filter((m) => m.is_active).length} active)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => exportMembersToExcel(members)}
+            disabled={members.length === 0}
+            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            Excel
+          </button>
+
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-semibold hover:bg-amber-100 inline-flex items-center gap-1.5"
+              >
+                <FileUp className="w-4 h-4 text-amber-600" />
+                PDF Import
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMember(null);
+                  setMemberModalOpen(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <UserPlus className="w-4 h-4" />
+                Add Member
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <MonthSelector />
+
+      {/* Search and Filters */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3 shadow-2xs">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(['all', 'active', 'inactive'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setActiveFilter(status)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  activeFilter === status
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {status === 'all' ? 'All Members' : status === 'active' ? 'Active' : 'Inactive'}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(['all', 'paid', 'pending'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setPaymentFilter(status)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  paymentFilter === status
+                    ? status === 'paid'
+                      ? 'bg-emerald-600 text-white'
+                      : status === 'pending'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {status === 'all'
+                  ? 'All Months Status'
+                  : status === 'paid'
+                    ? 'Paid This Month'
+                    : 'Pending This Month'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Member List */}
+      {filteredStatuses.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-2">
+          <Users className="w-10 h-10 text-slate-300 mx-auto" />
+          <h3 className="text-base font-bold text-slate-800">No members found</h3>
+          <p className="text-sm text-slate-500">
+            {members.length === 0
+              ? 'Register your first Mahallu member manually or import an existing PDF list.'
+              : 'Try adjusting your search query or filters.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {filteredStatuses.map(
+            ({
+              member,
+              verifiedTotal,
+              remainingBalance,
+              classification,
+              isPartial,
+              payments: memberMonthTxs,
+            }) => {
+              const shortOrganisers = Array.from(
+                new Set(
+                  memberMonthTxs
+                    .filter((p) => !p.is_reversed && p.verification_status === 'verified' && p.recorded_by_name)
+                    .map((p) => getShortOrganiserName(p.recorded_by_name))
+                )
+              ).join(', ');
+              const badge =
+              classification === 'paid'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : classification === 'pending'
+                  ? 'bg-red-50 text-red-700 border-red-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200';
+
+            return (
+              <div
+                key={member.id}
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-800 font-extrabold text-xs border border-blue-100 shrink-0 tabular-nums">
+                      #{member.serial_number}
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-slate-900 text-sm sm:text-base break-words">
+                        {member.full_name}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-slate-500">
+                        <a
+                          href={`tel:${member.mobile_number}`}
+                          className="inline-flex items-center gap-1 hover:text-blue-600 tabular-nums"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          {member.mobile_number}
+                        </a>
+                        <span>Reg: {formatDate(member.registration_date)}</span>
+                      </div>
+                      {!member.is_active && member.inactive_reason && (
+                        <p className="text-xs text-slate-500 mt-1 italic">
+                          Inactive: {member.inactive_reason}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${badge}`}
+                    >
+                      {classification === 'paid'
+                        ? 'PAID'
+                        : classification === 'inactive'
+                          ? 'INACTIVE'
+                          : isPartial
+                            ? 'PARTIAL'
+                            : 'PENDING'}
+                    </span>
+                    {shortOrganisers && (
+                      <span className="text-[10px] font-medium text-slate-400 leading-none">
+                        by {shortOrganisers}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="text-xs">
+                    <span className="text-slate-500">Verified: </span>
+                    <span className="font-bold text-emerald-700 tabular-nums">
+                      {formatINR(verifiedTotal)}
+                    </span>
+                    {classification === 'pending' && (
+                      <>
+                        <span className="mx-1.5 text-slate-300">|</span>
+                        <span className="text-slate-500">Bal: </span>
+                        <span className="font-bold text-red-600 tabular-nums">
+                          {formatINR(remainingBalance)}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onViewMemberHistory(member)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      History
+                    </button>
+
+                    {canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMember(member);
+                            setMemberModalOpen(true);
+                          }}
+                          className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                          title="Edit member"
+                          aria-label={`Edit ${member.full_name}`}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+
+                        {member.is_active && selectedPeriod?.status !== 'closed' && (
+                          <button
+                            type="button"
+                            onClick={() => onRecordPaymentForMember(member)}
+                            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <IndianRupee className="w-3.5 h-3.5" />
+                            Pay
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <MemberFormModal
+        isOpen={memberModalOpen}
+        onClose={() => setMemberModalOpen(false)}
+        editingMember={editingMember}
+        suggestedSerial={suggestedSerial}
+      />
+
+      <PdfImportModal isOpen={pdfModalOpen} onClose={() => setPdfModalOpen(false)} />
+    </div>
+  );
+}

@@ -1,0 +1,1169 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { Session, User } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type {
+  ActivityLog,
+  Member,
+  MonthlyPeriod,
+  Organiser,
+  OrganiserRole,
+  OrganisationSettings,
+  Payment,
+  PaymentMode,
+  ReminderLog,
+  VerificationStatus,
+} from '../types/database';
+import {
+  getDefaultSelectedPeriod,
+  getNextPeriod,
+  getPeriodKey,
+  getPreviousPeriod,
+} from '../utils/periods';
+import { normalizeMobileNumber } from '../utils/formatters';
+import { ToastContainer, type ToastItem } from '../components/ui/Toast';
+import { DEFAULT_REMINDER_TEMPLATE } from '../utils/whatsapp';
+
+interface AppContextValue {
+  isConfigured: boolean;
+  authLoading: boolean;
+  dataLoading: boolean;
+  dataError: string | null;
+  session: Session | null;
+  user: User | null;
+  isPasswordRecovery: boolean;
+  currentOrganiser: Organiser | null;
+  canEdit: boolean;
+  isSuperAdmin: boolean;
+  selectedYear: number;
+  selectedMonth: number;
+  selectedPeriodKey: string;
+  selectedPeriod: MonthlyPeriod | null;
+  canGoPreviousMonth: boolean;
+  goToPreviousMonth: () => void;
+  goToNextMonth: () => void;
+  setSelectedMonthYear: (year: number, month: number) => void;
+  settings: OrganisationSettings;
+  members: Member[];
+  monthlyPeriods: MonthlyPeriod[];
+  payments: Payment[];
+  organisers: Organiser[];
+  activityLogs: ActivityLog[];
+  reminderLogs: ReminderLog[];
+  refreshAllData: () => Promise<void>;
+  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signUp: (fullName: string, email: string, password: string) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
+  requestPasswordReset: (email: string) => Promise<{ error: string | null }>;
+  updatePassword: (newPassword: string) => Promise<{ error: string | null }>;
+  clearPasswordRecovery: () => void;
+  signOut: () => Promise<void>;
+  showToast: (type: ToastItem['type'], message: string) => void;
+  addMember: (input: {
+    serial_number: string;
+    full_name: string;
+    mobile_number: string;
+    registration_date: string;
+    is_active: boolean;
+    inactive_reason?: string;
+  }) => Promise<boolean>;
+  updateMember: (
+    memberId: string,
+    updates: Partial<Pick<Member, 'serial_number' | 'full_name' | 'mobile_number' | 'registration_date' | 'is_active' | 'inactive_reason'>>
+  ) => Promise<boolean>;
+  bulkImportMembers: (
+    rows: Array<{ serial_number: string; full_name: string; mobile_number: string }>
+  ) => Promise<{ imported: number; failed: number }>;
+  recordPayment: (input: {
+    member_id: string;
+    year: number;
+    month: number;
+    amount: number;
+    payment_mode: PaymentMode;
+    payment_date: string;
+    verification_status: VerificationStatus;
+    notes?: string;
+    client_request_id: string;
+  }) => Promise<boolean>;
+  verifyPayment: (
+    paymentId: string,
+    status: 'verified' | 'rejected',
+    notes?: string
+  ) => Promise<boolean>;
+  updatePayment: (
+    paymentId: string,
+    updates: {
+      amount: number;
+      payment_mode: PaymentMode;
+      payment_date: string;
+      verification_status: VerificationStatus;
+      notes?: string;
+    }
+  ) => Promise<boolean>;
+  reversePayment: (paymentId: string, reason: string) => Promise<boolean>;
+  logReminderOpened: (memberId: string, periodId: string, messageText: string) => Promise<void>;
+  updateSettings: (
+    updates: Partial<
+      Pick<
+        OrganisationSettings,
+        | 'organisation_name'
+        | 'subtitle'
+        | 'default_minimum_contribution'
+        | 'payment_deadline_text'
+        | 'reminder_template'
+        | 'logo_url'
+        | 'banner_url'
+      >
+    >
+  ) => Promise<boolean>;
+  uploadBrandingImage: (file: File, kind: 'logo' | 'banner') => Promise<string | null>;
+  addOrUpdateOrganiser: (input: {
+    id?: string;
+    full_name: string;
+    email: string;
+    mobile_number?: string;
+    role: OrganiserRole;
+    is_active: boolean;
+  }) => Promise<boolean>;
+  setPeriodStatus: (periodId: string, status: 'open' | 'closed', notes?: string) => Promise<boolean>;
+}
+
+const DEFAULT_SETTINGS: OrganisationSettings = {
+  id: 1,
+  organisation_name: 'CHUNDAMANNA MAHALLU KSHEMANIDHI',
+  subtitle: 'A Collective Initiative for the Well-being of Our Village.',
+  established_label: 'April 2026',
+  logo_url: null,
+  banner_url: null,
+  default_minimum_contribution: 200,
+  payment_deadline_text: '1st–10th',
+  reminder_template: DEFAULT_REMINDER_TEMPLATE,
+  updated_at: new Date().toISOString(),
+  updated_by: null,
+};
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const defaultPeriod = useMemo(() => getDefaultSelectedPeriod(), []);
+  const [selectedYear, setSelectedYear] = useState(defaultPeriod.year);
+  const [selectedMonth, setSelectedMonth] = useState(defaultPeriod.month);
+
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const [currentOrganiser, setCurrentOrganiser] = useState<Organiser | null>(null);
+  const [settings, setSettings] = useState<OrganisationSettings>(DEFAULT_SETTINGS);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [monthlyPeriods, setMonthlyPeriods] = useState<MonthlyPeriod[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [organisers, setOrganisers] = useState<Organiser[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [reminderLogs, setReminderLogs] = useState<ReminderLog[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const showToast = useCallback((type: ToastItem['type'], message: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, type, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const writeActivityLog = useCallback(
+    async (params: {
+      actor: Organiser | null;
+      action: string;
+      entity_type: string;
+      entity_id?: string | null;
+      summary: string;
+      old_data?: Record<string, unknown> | null;
+      new_data?: Record<string, unknown> | null;
+    }) => {
+      if (!supabase || !params.actor) return;
+      await supabase.from('activity_logs').insert({
+        actor_id: params.actor.id,
+        actor_name: params.actor.full_name,
+        actor_role: params.actor.role,
+        action: params.action,
+        entity_type: params.entity_type,
+        entity_id: params.entity_id ?? null,
+        summary: params.summary,
+        old_data: params.old_data ?? null,
+        new_data: params.new_data ?? null,
+      });
+    },
+    []
+  );
+
+  const loadOrganiserAndData = useCallback(async (activeSession: Session | null) => {
+    if (!supabase || !activeSession) {
+      setCurrentOrganiser(null);
+      setDataLoading(false);
+      return;
+    }
+
+    setDataLoading(true);
+    setDataError(null);
+
+    try {
+      const { data: orgProfile, error: orgError } = await supabase
+        .from('organisers')
+        .select('*')
+        .eq('auth_user_id', activeSession.user.id)
+        .maybeSingle();
+
+      if (orgError) throw orgError;
+
+      if (!orgProfile) {
+        // Attempt lookup by email in case link happened after signup
+        const email = activeSession.user.email ?? '';
+        const { data: byEmail, error: byEmailError } = await supabase
+          .from('organisers')
+          .select('*')
+          .ilike('email', email)
+          .maybeSingle();
+        if (byEmailError) throw byEmailError;
+        setCurrentOrganiser((byEmail as Organiser | null) ?? null);
+        if (!byEmail) {
+          setDataLoading(false);
+          return;
+        }
+      } else {
+        setCurrentOrganiser(orgProfile as Organiser);
+      }
+
+      const fetchAllRows = async <T,>(
+        table: 'members' | 'payments',
+        orderCol: string,
+        ascending: boolean
+      ): Promise<T[]> => {
+        if (!supabase) return [];
+        const pageSize = 1000;
+        const rows: T[] = [];
+        let from = 0;
+
+        while (true) {
+          const { data, error } = await supabase
+            .from(table)
+            .select('*')
+            .order(orderCol, { ascending })
+            .order('id', { ascending: true })
+            .range(from, from + pageSize - 1);
+
+          if (error) throw error;
+          const batch = (data ?? []) as T[];
+          rows.push(...batch);
+          if (batch.length < pageSize) break;
+          from += pageSize;
+        }
+        return rows;
+      };
+
+      const [
+        settingsRes,
+        allMembers,
+        periodsRes,
+        allPayments,
+        organisersRes,
+        logsRes,
+        remindersRes,
+      ] = await Promise.all([
+        supabase.from('organisation_settings').select('*').eq('id', 1).maybeSingle(),
+        fetchAllRows<Member>('members', 'serial_number', true),
+        supabase.from('monthly_periods').select('*').order('year', { ascending: true }).order('month', { ascending: true }),
+        fetchAllRows<Payment>('payments', 'payment_date', false),
+        supabase.from('organisers').select('*').order('created_at', { ascending: true }),
+        supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(250),
+        supabase.from('reminder_logs').select('*').order('created_at', { ascending: false }).limit(250),
+      ]);
+
+      if (settingsRes.error) throw settingsRes.error;
+      if (periodsRes.error) throw periodsRes.error;
+      if (organisersRes.error) throw organisersRes.error;
+      if (logsRes.error) throw logsRes.error;
+      if (remindersRes.error) throw remindersRes.error;
+
+      if (settingsRes.data) {
+        setSettings(settingsRes.data as OrganisationSettings);
+      }
+      setMembers(allMembers);
+      setMonthlyPeriods((periodsRes.data ?? []) as MonthlyPeriod[]);
+      setPayments(allPayments);
+      setOrganisers((organisersRes.data ?? []) as Organiser[]);
+      setActivityLogs((logsRes.data ?? []) as ActivityLog[]);
+      setReminderLogs((remindersRes.data ?? []) as ReminderLog[]);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'Failed to load database records.';
+      setDataError(msg);
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    const verifyAndLoad = async (candidateSession: Session | null) => {
+      if (!supabase || !mounted) return;
+      if (!candidateSession) {
+        setSession(null);
+        setUser(null);
+        setAuthLoading(false);
+        void loadOrganiserAndData(null);
+        return;
+      }
+
+      let activeSession = candidateSession;
+      let activeUser = candidateSession.user;
+
+      // Validate JWT with Supabase; if expired on app wake-up, try refreshing first.
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (!mounted) return;
+
+      if (userError || !userData.user) {
+        const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+        if (!mounted) return;
+
+        if (refreshed.session && refreshed.user) {
+          activeSession = refreshed.session;
+          activeUser = refreshed.user;
+        } else {
+          const status =
+            (refreshError as { status?: number } | null)?.status ??
+            (userError as { status?: number } | null)?.status;
+          const isRevoked = status === 400 || status === 401 || status === 403;
+          if (isRevoked) {
+            setSession(null);
+            setUser(null);
+            setAuthLoading(false);
+            void loadOrganiserAndData(null);
+            return;
+          }
+          // Transient offline/network error: keep persisted local session until user clicks Sign Out
+        }
+      } else {
+        activeUser = userData.user;
+      }
+
+      setSession(activeSession);
+      setUser(activeUser);
+      setAuthLoading(false);
+      void loadOrganiserAndData(activeSession);
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      void verifyAndLoad(data.session);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      } else if (event === 'SIGNED_OUT') {
+        setIsPasswordRecovery(false);
+      }
+      void verifyAndLoad(nextSession);
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && supabase) {
+        supabase.auth.startAutoRefresh();
+      } else if (document.visibilityState === 'hidden' && supabase) {
+        supabase.auth.stopAutoRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [loadOrganiserAndData]);
+
+  const refreshAllData = useCallback(async () => {
+    await loadOrganiserAndData(session);
+  }, [loadOrganiserAndData, session]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabase) return { error: 'Supabase is not configured.' };
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    return { error: error ? error.message : null };
+  }, []);
+
+  const signUp = useCallback(async (fullName: string, email: string, password: string) => {
+    if (!supabase) return { error: 'Supabase is not configured.' };
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { full_name: fullName.trim() },
+      },
+    });
+    if (error) return { error: error.message };
+    const needsConfirmation = !data.session;
+    return { error: null, needsConfirmation };
+  }, []);
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    if (!supabase) return { error: 'Supabase is not configured.' };
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    return { error: error ? error.message : null };
+  }, []);
+
+  const updatePassword = useCallback(async (newPassword: string) => {
+    if (!supabase) return { error: 'Supabase is not configured.' };
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (!error) {
+      setIsPasswordRecovery(false);
+    }
+    return { error: error ? error.message : null };
+  }, []);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setIsPasswordRecovery(false);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSession(null);
+    setUser(null);
+    setIsPasswordRecovery(false);
+    setCurrentOrganiser(null);
+    setMembers([]);
+    setPayments([]);
+    setMonthlyPeriods([]);
+  }, []);
+
+  const selectedPeriodKey = useMemo(
+    () => getPeriodKey(selectedYear, selectedMonth),
+    [selectedYear, selectedMonth]
+  );
+
+  const selectedPeriod = useMemo(
+    () => monthlyPeriods.find((p) => p.period_key === selectedPeriodKey) ?? null,
+    [monthlyPeriods, selectedPeriodKey]
+  );
+
+  const canGoPreviousMonth = useMemo(
+    () => getPreviousPeriod(selectedYear, selectedMonth) !== null,
+    [selectedYear, selectedMonth]
+  );
+
+  const goToPreviousMonth = useCallback(() => {
+    const prev = getPreviousPeriod(selectedYear, selectedMonth);
+    if (prev) {
+      setSelectedYear(prev.year);
+      setSelectedMonth(prev.month);
+    }
+  }, [selectedYear, selectedMonth]);
+
+  const goToNextMonth = useCallback(() => {
+    const next = getNextPeriod(selectedYear, selectedMonth);
+    setSelectedYear(next.year);
+    setSelectedMonth(next.month);
+  }, [selectedYear, selectedMonth]);
+
+  const setSelectedMonthYear = useCallback((year: number, month: number) => {
+    setSelectedYear(year);
+    setSelectedMonth(month);
+  }, []);
+
+  const canEdit = Boolean(
+    currentOrganiser?.is_active &&
+      (currentOrganiser.role === 'super_admin' || currentOrganiser.role === 'organiser')
+  );
+  const isSuperAdmin = Boolean(
+    currentOrganiser?.is_active && currentOrganiser.role === 'super_admin'
+  );
+
+  const ensurePeriodExists = useCallback(
+    async (year: number, month: number): Promise<MonthlyPeriod | null> => {
+      if (!supabase) return null;
+      const key = getPeriodKey(year, month);
+      const existing = monthlyPeriods.find((p) => p.period_key === key);
+      if (existing) return existing;
+
+      const { data, error } = await supabase
+        .from('monthly_periods')
+        .upsert(
+          {
+            year,
+            month,
+            period_key: key,
+            minimum_amount: settings.default_minimum_contribution || 200,
+            status: 'open',
+          },
+          { onConflict: 'period_key' }
+        )
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', `Could not initialize month ${key}: ${error.message}`);
+        return null;
+      }
+
+      const created = data as MonthlyPeriod;
+      setMonthlyPeriods((prev) => {
+        if (prev.some((p) => p.id === created.id)) return prev;
+        return [...prev, created].sort((a, b) => a.year - b.year || a.month - b.month);
+      });
+      return created;
+    },
+    [monthlyPeriods, settings.default_minimum_contribution, showToast]
+  );
+
+  const addMember = useCallback(
+    async (input: {
+      serial_number: string;
+      full_name: string;
+      mobile_number: string;
+      registration_date: string;
+      is_active: boolean;
+      inactive_reason?: string;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to add members.');
+        return false;
+      }
+      const normalizedMobile = normalizeMobileNumber(input.mobile_number);
+      const { data, error } = await supabase
+        .from('members')
+        .insert({
+          serial_number: input.serial_number.trim(),
+          full_name: input.full_name.trim(),
+          mobile_number: normalizedMobile,
+          registration_date: input.registration_date,
+          is_active: input.is_active,
+          inactive_reason: input.is_active ? null : input.inactive_reason?.trim() || 'Exempt / Inactive',
+          created_by: currentOrganiser.id,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const member = data as Member;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'member_added',
+        entity_type: 'member',
+        entity_id: member.id,
+        summary: `Added member #${member.serial_number} ${member.full_name}`,
+        new_data: member as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', `Member ${member.full_name} added.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const updateMember = useCallback(
+    async (
+      memberId: string,
+      updates: Partial<Pick<Member, 'serial_number' | 'full_name' | 'mobile_number' | 'registration_date' | 'is_active' | 'inactive_reason'>>
+    ) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to edit members.');
+        return false;
+      }
+      const oldMember = members.find((m) => m.id === memberId);
+      const payload = {
+        ...updates,
+        serial_number: updates.serial_number?.trim(),
+        full_name: updates.full_name?.trim(),
+        mobile_number: updates.mobile_number ? normalizeMobileNumber(updates.mobile_number) : undefined,
+        inactive_reason:
+          updates.is_active === true ? null : updates.inactive_reason?.trim() || oldMember?.inactive_reason || null,
+      };
+
+      const { data, error } = await supabase
+        .from('members')
+        .update(payload)
+        .eq('id', memberId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const updated = data as Member;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'member_updated',
+        entity_type: 'member',
+        entity_id: updated.id,
+        summary: `Updated member #${updated.serial_number} ${updated.full_name}`,
+        old_data: oldMember ? (oldMember as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', `Updated ${updated.full_name}.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, members, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const bulkImportMembers = useCallback(
+    async (rows: Array<{ serial_number: string; full_name: string; mobile_number: string }>) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to import members.');
+        return { imported: 0, failed: rows.length };
+      }
+
+      const payload = rows.map((row) => ({
+        serial_number: row.serial_number.trim(),
+        full_name: row.full_name.trim(),
+        mobile_number: normalizeMobileNumber(row.mobile_number),
+        registration_date: new Date().toISOString().slice(0, 10),
+        is_active: true,
+        created_by: currentOrganiser.id,
+      }));
+
+      const { data, error } = await supabase.from('members').insert(payload).select('*');
+
+      if (error) {
+        showToast('error', `Import failed: ${error.message}`);
+        return { imported: 0, failed: rows.length };
+      }
+
+      const importedCount = data?.length ?? 0;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'members_imported',
+        entity_type: 'member',
+        summary: `Imported ${importedCount} members via PDF review`,
+        new_data: { count: importedCount },
+      });
+
+      await refreshAllData();
+      showToast('success', `Successfully imported ${importedCount} members.`);
+      return { imported: importedCount, failed: rows.length - importedCount };
+    },
+    [canEdit, currentOrganiser, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const recordPayment = useCallback(
+    async (input: {
+      member_id: string;
+      year: number;
+      month: number;
+      amount: number;
+      payment_mode: PaymentMode;
+      payment_date: string;
+      verification_status: VerificationStatus;
+      notes?: string;
+      client_request_id: string;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to record payments.');
+        return false;
+      }
+
+      const period = await ensurePeriodExists(input.year, input.month);
+      if (!period) return false;
+      if (period.status === 'closed') {
+        showToast('error', `${period.period_key} is closed. No new payments can be recorded.`);
+        return false;
+      }
+
+      const isVerified = input.verification_status === 'verified';
+      const { data, error } = await supabase
+        .from('payments')
+        .insert({
+          member_id: input.member_id,
+          monthly_period_id: period.id,
+          amount: input.amount,
+          payment_mode: input.payment_mode,
+          payment_date: input.payment_date,
+          verification_status: input.verification_status,
+          recorded_by: currentOrganiser.id,
+          recorded_by_name: currentOrganiser.full_name,
+          verified_by: isVerified ? currentOrganiser.id : null,
+          verified_at: isVerified ? new Date().toISOString() : null,
+          notes: input.notes?.trim() || null,
+          client_request_id: input.client_request_id,
+        })
+        .select('*')
+        .single();
+
+      if (error) {
+        if (error.message.includes('client_request_id')) {
+          showToast('info', 'Duplicate submission prevented — this payment was already saved.');
+          return true;
+        }
+        showToast('error', error.message);
+        return false;
+      }
+
+      const member = members.find((m) => m.id === input.member_id);
+      const saved = data as Payment;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'payment_added',
+        entity_type: 'payment',
+        entity_id: saved.id,
+        summary: `Recorded ₹${saved.amount} (${saved.payment_mode}, ${saved.verification_status}) for ${member?.full_name ?? 'Member'} (${period.period_key})`,
+        new_data: saved as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast(
+        'success',
+        isVerified
+          ? `Payment of ₹${saved.amount} verified & saved.`
+          : `Payment of ₹${saved.amount} saved as ${saved.verification_status}.`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, ensurePeriodExists, members, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const verifyPayment = useCallback(
+    async (paymentId: string, status: 'verified' | 'rejected', notes?: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to verify payments.');
+        return false;
+      }
+
+      const oldPayment = payments.find((p) => p.id === paymentId);
+      const { data, error } = await supabase
+        .from('payments')
+        .update({
+          verification_status: status,
+          verified_by: currentOrganiser.id,
+          verified_at: new Date().toISOString(),
+          notes: notes !== undefined ? notes.trim() || null : oldPayment?.notes ?? null,
+        })
+        .eq('id', paymentId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const updated = data as Payment;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: status === 'verified' ? 'payment_verified' : 'payment_rejected',
+        entity_type: 'payment',
+        entity_id: updated.id,
+        summary: `Marked payment ₹${updated.amount} as ${status}`,
+        old_data: oldPayment ? (oldPayment as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', `Payment marked as ${status}.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, payments, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const updatePayment = useCallback(
+    async (
+      paymentId: string,
+      updates: {
+        amount: number;
+        payment_mode: PaymentMode;
+        payment_date: string;
+        verification_status: VerificationStatus;
+        notes?: string;
+      }
+    ) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to edit payments.');
+        return false;
+      }
+
+      const oldPayment = payments.find((p) => p.id === paymentId);
+      const { data, error } = await supabase
+        .from('payments')
+        .update({
+          amount: updates.amount,
+          payment_mode: updates.payment_mode,
+          payment_date: updates.payment_date,
+          verification_status: updates.verification_status,
+          verified_by:
+            updates.verification_status === 'verified' ? currentOrganiser.id : oldPayment?.verified_by ?? null,
+          verified_at:
+            updates.verification_status === 'verified'
+              ? oldPayment?.verified_at ?? new Date().toISOString()
+              : null,
+          notes: updates.notes?.trim() || null,
+        })
+        .eq('id', paymentId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const updated = data as Payment;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'payment_edited',
+        entity_type: 'payment',
+        entity_id: updated.id,
+        summary: `Edited payment to ₹${updated.amount} (${updated.payment_mode}, ${updated.verification_status})`,
+        old_data: oldPayment ? (oldPayment as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', 'Payment updated and logged.');
+      return true;
+    },
+    [canEdit, currentOrganiser, payments, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const reversePayment = useCallback(
+    async (paymentId: string, reason: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to reverse payments.');
+        return false;
+      }
+      if (!reason.trim()) {
+        showToast('error', 'A reversal reason is required for audit compliance.');
+        return false;
+      }
+
+      const oldPayment = payments.find((p) => p.id === paymentId);
+      const { data, error } = await supabase
+        .from('payments')
+        .update({
+          is_reversed: true,
+          reversed_by: currentOrganiser.id,
+          reversed_at: new Date().toISOString(),
+          reversal_reason: reason.trim(),
+        })
+        .eq('id', paymentId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const updated = data as Payment;
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'payment_reversed',
+        entity_type: 'payment',
+        entity_id: updated.id,
+        summary: `Reversed payment ₹${updated.amount} (${reason.trim()})`,
+        old_data: oldPayment ? (oldPayment as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('info', 'Payment reversed. Original audit trail preserved.');
+      return true;
+    },
+    [canEdit, currentOrganiser, payments, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const logReminderOpened = useCallback(
+    async (memberId: string, periodId: string, messageText: string) => {
+      if (!supabase || !currentOrganiser || !canEdit) return;
+      await supabase.from('reminder_logs').insert({
+        member_id: memberId,
+        monthly_period_id: periodId,
+        sent_by: currentOrganiser.id,
+        sent_by_name: currentOrganiser.full_name,
+        channel: 'whatsapp_link',
+        message_text: messageText,
+      });
+      await refreshAllData();
+    },
+    [canEdit, currentOrganiser, refreshAllData]
+  );
+
+  const updateSettings = useCallback(
+    async (
+      updates: Partial<
+        Pick<
+          OrganisationSettings,
+          | 'organisation_name'
+          | 'subtitle'
+          | 'default_minimum_contribution'
+          | 'payment_deadline_text'
+          | 'reminder_template'
+          | 'logo_url'
+          | 'banner_url'
+        >
+      >
+    ) => {
+      if (!supabase || !isSuperAdmin || !currentOrganiser) {
+        showToast('error', 'Only Super Admins can update organisation settings.');
+        return false;
+      }
+
+      const { data, error } = await supabase
+        .from('organisation_settings')
+        .update({
+          ...updates,
+          updated_by: currentOrganiser.id,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'settings_updated',
+        entity_type: 'settings',
+        entity_id: '1',
+        summary: 'Updated organisation settings',
+        old_data: settings as unknown as Record<string, unknown>,
+        new_data: data as unknown as Record<string, unknown>,
+      });
+
+      setSettings(data as OrganisationSettings);
+      showToast('success', 'Organisation settings saved.');
+      return true;
+    },
+    [currentOrganiser, isSuperAdmin, settings, showToast, writeActivityLog]
+  );
+
+  const uploadBrandingImage = useCallback(
+    async (file: File, kind: 'logo' | 'banner'): Promise<string | null> => {
+      if (!supabase || !isSuperAdmin) return null;
+      const ext = file.name.split('.').pop() || 'png';
+      const filePath = `${kind}-${Date.now()}.${ext}`;
+
+      const { error } = await supabase.storage.from('branding').upload(filePath, file, {
+        upsert: true,
+      });
+
+      if (!error) {
+        const { data } = supabase.storage.from('branding').getPublicUrl(filePath);
+        return data.publicUrl;
+      }
+
+      // Fallback: compact data URL if bucket isn't writable or file is small
+      if (file.size <= 350 * 1024) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(file);
+        });
+      }
+
+      showToast('error', `Image upload failed: ${error.message}`);
+      return null;
+    },
+    [isSuperAdmin, showToast]
+  );
+
+  const addOrUpdateOrganiser = useCallback(
+    async (input: {
+      id?: string;
+      full_name: string;
+      email: string;
+      mobile_number?: string;
+      role: OrganiserRole;
+      is_active: boolean;
+    }) => {
+      if (!supabase || !isSuperAdmin || !currentOrganiser) {
+        showToast('error', 'Only Super Admins can manage organisers.');
+        return false;
+      }
+
+      if (input.id) {
+        const { error } = await supabase
+          .from('organisers')
+          .update({
+            full_name: input.full_name.trim(),
+            email: input.email.trim().toLowerCase(),
+            mobile_number: input.mobile_number?.trim() || null,
+            role: input.role,
+            is_active: input.is_active,
+          })
+          .eq('id', input.id);
+
+        if (error) {
+          showToast('error', error.message);
+          return false;
+        }
+        await writeActivityLog({
+          actor: currentOrganiser,
+          action: 'organiser_updated',
+          entity_type: 'organiser',
+          entity_id: input.id,
+          summary: `Updated organiser ${input.full_name} (${input.role})`,
+        });
+      } else {
+        const { data, error } = await supabase
+          .from('organisers')
+          .insert({
+            full_name: input.full_name.trim(),
+            email: input.email.trim().toLowerCase(),
+            mobile_number: input.mobile_number?.trim() || null,
+            role: input.role,
+            is_active: input.is_active,
+          })
+          .select('*')
+          .single();
+
+        if (error) {
+          showToast('error', error.message);
+          return false;
+        }
+        await writeActivityLog({
+          actor: currentOrganiser,
+          action: 'organiser_added',
+          entity_type: 'organiser',
+          entity_id: (data as Organiser).id,
+          summary: `Pre-registered organiser ${input.full_name} (${input.role})`,
+        });
+      }
+
+      await refreshAllData();
+      showToast('success', 'Organiser saved.');
+      return true;
+    },
+    [currentOrganiser, isSuperAdmin, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const setPeriodStatus = useCallback(
+    async (periodId: string, status: 'open' | 'closed', notes?: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Viewers cannot close or reopen a month.');
+        return false;
+      }
+
+      const target = monthlyPeriods.find((p) => p.id === periodId);
+      const { error } = await supabase
+        .from('monthly_periods')
+        .update({
+          status,
+          closed_at: status === 'closed' ? new Date().toISOString() : null,
+          closed_by: status === 'closed' ? currentOrganiser.id : null,
+          notes: notes !== undefined ? notes.trim() || null : target?.notes ?? null,
+        })
+        .eq('id', periodId);
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: status === 'closed' ? 'month_closed' : 'month_reopened',
+        entity_type: 'monthly_period',
+        entity_id: periodId,
+        summary: `${status === 'closed' ? 'Closed' : 'Reopened'} monthly period ${target?.period_key ?? periodId}`,
+      });
+
+      await refreshAllData();
+      showToast('success', `Month ${target?.period_key ?? ''} is now ${status}.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, monthlyPeriods, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const value: AppContextValue = {
+    isConfigured: isSupabaseConfigured,
+    authLoading,
+    dataLoading,
+    dataError,
+    session,
+    user,
+    isPasswordRecovery,
+    currentOrganiser,
+    canEdit,
+    isSuperAdmin,
+    selectedYear,
+    selectedMonth,
+    selectedPeriodKey,
+    selectedPeriod,
+    canGoPreviousMonth,
+    goToPreviousMonth,
+    goToNextMonth,
+    setSelectedMonthYear,
+    settings,
+    members,
+    monthlyPeriods,
+    payments,
+    organisers,
+    activityLogs,
+    reminderLogs,
+    refreshAllData,
+    signIn,
+    signUp,
+    requestPasswordReset,
+    updatePassword,
+    clearPasswordRecovery,
+    signOut,
+    showToast,
+    addMember,
+    updateMember,
+    bulkImportMembers,
+    recordPayment,
+    verifyPayment,
+    updatePayment,
+    reversePayment,
+    logReminderOpened,
+    updateSettings,
+    uploadBrandingImage,
+    addOrUpdateOrganiser,
+    setPeriodStatus,
+  };
+
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </AppContext.Provider>
+  );
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useApp must be used inside AppProvider');
+  }
+  return ctx;
+}
