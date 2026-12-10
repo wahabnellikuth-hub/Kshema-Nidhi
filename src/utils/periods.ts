@@ -1,5 +1,5 @@
 export const INITIATIVE_START_YEAR = 2026;
-export const INITIATIVE_START_MONTH = 4; // April 2026
+export const INITIATIVE_START_MONTH = 1; // January 2026
 
 const MONTH_NAMES = [
   'January',

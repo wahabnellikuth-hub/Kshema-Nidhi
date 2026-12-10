@@ -58,20 +58,29 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key`}
 
 export function AccessPendingScreen() {
   const { session, currentOrganiser, dataError, dataLoading, refreshAllData, signOut } = useApp();
-  const isDisabled = Boolean(currentOrganiser && !currentOrganiser.is_active);
+  const isRejected = currentOrganiser?.approval_status === 'rejected';
+  const isDisabled = Boolean(
+    currentOrganiser && !currentOrganiser.is_active && currentOrganiser.approval_status === 'approved'
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-8 text-center space-y-4">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+        <div
+          className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center ${
+            isRejected ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+          }`}
+        >
           <Lock className="w-7 h-7" />
         </div>
         <h2 className="text-xl font-bold text-slate-900">
           {dataError
             ? 'Database Access Issue'
-            : isDisabled
-              ? 'Organiser Account Disabled'
-              : 'Organiser Approval Needed'}
+            : isRejected
+              ? 'Registration Rejected'
+              : isDisabled
+                ? 'Organiser Account Disabled'
+                : 'Organiser Approval Needed'}
         </h2>
         {dataError ? (
           <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs text-left break-words">
@@ -81,9 +90,11 @@ export function AccessPendingScreen() {
           <div className="space-y-2">
             <p className="text-sm text-slate-600 leading-relaxed">
               Signed in as <span className="font-semibold text-slate-900">{session?.user.email}</span>,{' '}
-              {isDisabled
-                ? 'but your organiser account is currently marked inactive. Contact your Super Admin to reactivate access.'
-                : 'but no matching active row was returned from public.organisers for your User ID.'}
+              {isRejected
+                ? 'your registration request was declined by an Organiser or Super Admin. Contact your committee if you believe this is a mistake.'
+                : isDisabled
+                  ? 'your organiser account is currently marked inactive. Contact your Super Admin to reactivate access.'
+                  : 'your registration is waiting for approval from an active Organiser or Super Admin. You cannot log in to the app until approved.'}
             </p>
             <div className="p-2.5 rounded-xl bg-slate-100 text-[11px] text-slate-600 font-mono break-all">
               Auth User ID: {session?.user.id}
@@ -91,14 +102,16 @@ export function AccessPendingScreen() {
           </div>
         )}
         <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={dataLoading}
-            onClick={() => void refreshAllData()}
-            className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold transition-colors text-sm"
-          >
-            {dataLoading ? 'Checking...' : 'Retry Check'}
-          </button>
+          {!isRejected && (
+            <button
+              type="button"
+              disabled={dataLoading}
+              onClick={() => void refreshAllData()}
+              className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold transition-colors text-sm"
+            >
+              {dataLoading ? 'Checking...' : 'Check Status'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void signOut()}
@@ -141,7 +154,9 @@ export function LoginScreen() {
         if (res.error) {
           setErrorMsg(res.error);
         } else if (res.needsConfirmation) {
-          setInfoMsg('Account created! Please check your email to confirm, then sign in.');
+          setInfoMsg(
+            'Registration submitted! Confirm your email if requested, then wait for an Organiser or Super Admin to approve your account before logging in.'
+          );
           setMode('signin');
         }
       } else {
@@ -164,7 +179,7 @@ export function LoginScreen() {
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
               <ShieldCheck className="w-4 h-4" />
-              Established April 2026
+              Established January 2026
             </div>
             <InstallAppButton compact />
           </div>

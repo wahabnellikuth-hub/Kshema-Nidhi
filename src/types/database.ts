@@ -1,5 +1,7 @@
 export type OrganiserRole = 'super_admin' | 'organiser' | 'viewer';
 
+export type OrganiserApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export type PaymentMode = 'UPI' | 'Cash';
 
 export type VerificationStatus = 'verified' | 'pending' | 'rejected';
@@ -16,6 +18,7 @@ export interface Organiser {
   mobile_number: string | null;
   role: OrganiserRole;
   is_active: boolean;
+  approval_status?: OrganiserApprovalStatus;
   created_at: string;
   updated_at: string;
 }
@@ -156,15 +159,31 @@ export interface LoanScheduleItem {
   month: number;
   periodKey: string;
   label: string;
-  state: 'prior_paid' | 'paid' | 'partial' | 'due' | 'upcoming';
+  state: 'prior_paid' | 'paid' | 'advance_paid' | 'partial' | 'due' | 'upcoming';
   paidAmount: number;
   expectedAmount: number;
+  coveredByLabel?: string | null;
+}
+
+export interface AdvancePaymentDetail {
+  payment: LoanPayment;
+  coveredRange: string;
+  deadlineLabel: string;
+}
+
+export interface NextLoanCooldownInfo {
+  isBlocked: boolean;
+  completedMonthLabel: string;
+  eligibleFromLabel: string;
+  monthsRemaining: number;
+  reason: string;
 }
 
 export interface MemberLoanMonthStatus {
   loan: MemberLoan;
   installmentNumberInSelectedMonth: number | null; // null if selected month is outside schedule or before start
   isDueInSelectedMonth: boolean;
+  isAdvanceCoveredInSelectedMonth: boolean;
   paidInSelectedMonth: number;
   dueAmountInSelectedMonth: number;
   remainingInSelectedMonth: number;
@@ -174,6 +193,10 @@ export interface MemberLoanMonthStatus {
   totalPaidAllTime: number;
   remainingLoanBalance: number;
   isLoanFullyPaid: boolean;
+  advanceDeadlineLabel: string | null;
+  nextDueLabel: string | null;
+  advancePaidRecords: AdvancePaymentDetail[];
+  cooldownInfo: NextLoanCooldownInfo | null;
   monthPayments: LoanPayment[];
   schedule: LoanScheduleItem[];
 }

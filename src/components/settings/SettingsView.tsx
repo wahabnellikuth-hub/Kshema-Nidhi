@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Users,
@@ -11,14 +12,37 @@ import {
   LogOut,
   Plus,
   Coins,
+  CheckCircle2,
+  XCircle,
+  UserCheck,
+  SlidersHorizontal,
+  FileSpreadsheet,
+  Layers,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { Organiser, OrganiserRole } from '../../types/database';
 import { formatDateTime } from '../../utils/formatters';
-import { exportFullBackupJSON, exportMembersToExcel } from '../../utils/exports';
+import {
+  exportAllDataTogetherToExcel,
+  exportAllLoanRecordsToExcel,
+  exportAllPaymentRecordsToExcel,
+  exportFullBackupJSON,
+  exportMembersToExcel,
+  exportPaymentsAndLoansTogetherToExcel,
+} from '../../utils/exports';
 import { getMonthLabel } from '../../utils/periods';
 import { DEFAULT_REMINDER_TEMPLATE, resolveReminderTemplate } from '../../utils/whatsapp';
 import { DataResetSection } from './DataResetSection';
+
+type SettingsSection = 'organisers' | 'preferences' | 'org' | 'backup' | 'periods' | 'logs';
+const VALID_SECTIONS: SettingsSection[] = [
+  'organisers',
+  'preferences',
+  'org',
+  'backup',
+  'periods',
+  'logs',
+];
 
 export function SettingsView() {
   const {
@@ -31,16 +55,57 @@ export function SettingsView() {
     monthlyPeriods,
     members,
     payments,
+    memberLoans,
+    loanPayments,
     activityLogs,
     reminderLogs,
     updateSettings,
     uploadBrandingImage,
     addOrUpdateOrganiser,
+    reviewOrganiserRequest,
     setPeriodStatus,
     signOut,
+    showToast,
   } = useApp();
 
-  const [section, setSection] = useState<'org' | 'organisers' | 'periods' | 'logs'>('organisers');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab') as SettingsSection | null;
+  const initialSection: SettingsSection =
+    tabParam && VALID_SECTIONS.includes(tabParam) ? tabParam : 'organisers';
+
+  const [section, setSectionState] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    if (tabParam && VALID_SECTIONS.includes(tabParam) && tabParam !== section) {
+      setSectionState(tabParam);
+    }
+  }, [section, tabParam]);
+
+  const setSection = (next: SettingsSection) => {
+    setSectionState(next);
+    setSearchParams({ tab: next }, { replace: true });
+  };
+  const [approvalRoles, setApprovalRoles] = useState<Record<string, OrganiserRole>>({});
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+
+  const pendingRegistrations = organisers.filter((o) => o.approval_status === 'pending');
+  const rejectedRegistrations = organisers.filter((o) => o.approval_status === 'rejected');
+  const approvedTeam = organisers.filter(
+    (o) => !o.approval_status || o.approval_status === 'approved'
+  );
+
+  const handleReviewRequest = async (
+    org: Organiser,
+    decision: 'approved' | 'rejected'
+  ) => {
+    setReviewingId(org.id);
+    try {
+      const chosenRole = approvalRoles[org.id] ?? 'organiser';
+      await reviewOrganiserRequest(org.id, decision, chosenRole);
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   // Organisation settings form
   const [orgName, setOrgName] = useState(settings.organisation_name);
@@ -175,18 +240,25 @@ export function SettingsView() {
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200/80">
         {[
-          { id: 'organisers', label: 'Organisers', icon: Users },
-          { id: 'org', label: 'Organisation & Backup', icon: Building2 },
-          { id: 'periods', label: 'Month Closing', icon: Lock },
-          { id: 'logs', label: `Audit Logs (${activityLogs.length})`, icon: ClipboardList },
+          {
+            id: 'organisers' as const,
+            label: 'Admins & Team',
+            icon: Users,
+            badgeCount: canEdit ? pendingRegistrations.length : 0,
+          },
+          { id: 'preferences' as const, label: 'App Preferences', icon: SlidersHorizontal, badgeCount: 0 },
+          { id: 'periods' as const, label: 'Months Lock', icon: Lock, badgeCount: 0 },
+          { id: 'org' as const, label: 'Profile & Config', icon: Building2, badgeCount: 0 },
+          { id: 'backup' as const, label: 'Backup & Export', icon: DatabaseBackup, badgeCount: 0 },
+          { id: 'logs' as const, label: `Audit Logs (${activityLogs.length})`, icon: ClipboardList, badgeCount: 0 },
         ].map((tab) => {
           const Icon = tab.icon;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSection(tab.id as typeof section)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              onClick={() => setSection(tab.id)}
+              className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                 section === tab.id
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -194,67 +266,73 @@ export function SettingsView() {
             >
               <Icon className="w-3.5 h-3.5" />
               {tab.label}
+              {tab.badgeCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tabular-nums">
+                  {tab.badgeCount}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {section === 'org' && (
-        <div className="space-y-4">
-          {/* App Preferences */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
-                  <Coins className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-slate-900">App Preferences</h2>
-                  <p className="text-xs text-slate-500">
-                    Enable or hide optional community features across the website
-                  </p>
-                </div>
+      {section === 'preferences' && (
+        <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                <Coins className="w-4 h-4" />
               </div>
-              {!isSuperAdmin && (
-                <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full shrink-0">
-                  Super Admin only
-                </span>
-              )}
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
               <div>
-                <div className="text-sm font-bold text-slate-900">
-                  Interest-Free Loan Management
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Show Add Loan in Members, Loan Record in Payments, and separate Loan stats in Dashboard, Daily Report &amp; Status generator.
+                <h2 className="text-base font-extrabold text-slate-900">App Preferences</h2>
+                <p className="text-xs text-slate-500">
+                  Enable or hide optional community features &amp; data reset tools
                 </p>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={loanManagementEnabled}
-                aria-label="Toggle Interest-Free Loan Management"
-                disabled={!isSuperAdmin}
-                onClick={() =>
-                  void updateSettings({ loan_management_enabled: !loanManagementEnabled })
-                }
-                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
-                  loanManagementEnabled ? 'bg-amber-500' : 'bg-slate-300'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                    loanManagementEnabled ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
             </div>
-
-            <DataResetSection />
+            {!isSuperAdmin && (
+              <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full shrink-0">
+                Super Admin only
+              </span>
+            )}
           </div>
 
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                Interest-Free Loan Management
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Show Add Loan in Members, Loan Record in Payments, and separate Loan stats in Dashboard, Daily Report &amp; Status generator.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={loanManagementEnabled}
+              aria-label="Toggle Interest-Free Loan Management"
+              disabled={!isSuperAdmin}
+              onClick={() =>
+                void updateSettings({ loan_management_enabled: !loanManagementEnabled })
+              }
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
+                loanManagementEnabled ? 'bg-amber-500' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                  loanManagementEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <DataResetSection />
+        </div>
+      )}
+
+      {section === 'org' && (
+        <div className="space-y-4">
           <form
             onSubmit={handleSaveSettings}
             className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 space-y-4 shadow-2xs"
@@ -395,58 +473,268 @@ export function SettingsView() {
               </button>
             )}
           </form>
+        </div>
+      )}
 
-          {/* Data Backup / Export */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+      {section === 'backup' && (
+        <div className="space-y-4">
+          {/* Excel Export Center */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 space-y-5 shadow-2xs">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">Excel Data Export</h3>
+                  <p className="text-xs text-slate-500">
+                    Export payment records, loan records, combined ledger, and members list as Excel (.xlsx)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                  {members.length} Members
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">
+                  {payments.length} Payments
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800">
+                  {memberLoans.length} Loans • {loanPayments.length} Repayments
+                </span>
+              </div>
+            </div>
+
+            {/* Combined / Together Exports */}
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                <Layers className="w-4 h-4" />
+                Combined Excel (Together)
+              </div>
+              <p className="text-xs text-slate-600">
+                Includes a unified <strong>Combined Ledger</strong> sheet plus separate tabs for every dataset inside one Excel workbook.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportAllDataTogetherToExcel({
+                      members,
+                      monthlyPeriods,
+                      payments,
+                      memberLoans,
+                      loanPayments,
+                    });
+                    showToast('success', 'Exported complete Excel workbook (Payments + Loans + Members).');
+                  }}
+                  className="w-full px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  All Data Excel (Payments + Loans + Members)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportPaymentsAndLoansTogetherToExcel({
+                      members,
+                      monthlyPeriods,
+                      payments,
+                      memberLoans,
+                      loanPayments,
+                    });
+                    showToast('success', 'Exported Payments & Loans together Excel.');
+                  }}
+                  className="w-full px-4 py-3 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  Payments + Loan Records Together
+                </button>
+              </div>
+            </div>
+
+            {/* Separate Excel Exports */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Separate Excel Exports
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportAllPaymentRecordsToExcel({
+                      members,
+                      monthlyPeriods,
+                      payments,
+                      memberLoans,
+                      loanPayments,
+                    });
+                    showToast('success', 'Exported Subscription Payment Records Excel.');
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  Payment Records Excel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportAllLoanRecordsToExcel({
+                      members,
+                      monthlyPeriods,
+                      payments,
+                      memberLoans,
+                      loanPayments,
+                    });
+                    showToast('success', 'Exported Loan Records Excel.');
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Coins className="w-4 h-4 shrink-0" />
+                  Loan Records Excel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportMembersToExcel(members);
+                    showToast('success', 'Exported Members List Excel.');
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  Members List Excel
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Full JSON Database Snapshot */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
                 <DatabaseBackup className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900">Data Backup & Export</h3>
+                <h3 className="text-sm font-extrabold text-slate-900">Full JSON Database Backup</h3>
                 <p className="text-xs text-slate-500">
-                  Download complete database snapshot (JSON) or member directory (Excel)
+                  Complete raw backup including settings, members, payments, loans, periods &amp; logs
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => exportMembersToExcel(members)}
-                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
-              >
-                Export Members Excel
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportFullBackupJSON({
-                    settings,
-                    members,
-                    monthlyPeriods,
-                    payments,
-                    activityLogs,
-                    reminderLogs,
-                  })
-                }
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-              >
-                Download Full JSON Backup
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                exportFullBackupJSON({
+                  settings,
+                  members,
+                  monthlyPeriods,
+                  payments,
+                  memberLoans,
+                  loanPayments,
+                  activityLogs,
+                  reminderLogs,
+                });
+                showToast('success', 'Downloaded complete JSON backup.');
+              }}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+            >
+              Download Full JSON Backup
+            </button>
           </div>
         </div>
       )}
 
       {section === 'organisers' && (
         <div className="space-y-4">
+          {/* Pending Registration Requests (Organiser & Super Admin Approval) */}
+          {canEdit && (
+            <div className="bg-white rounded-3xl border border-amber-200 overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-amber-100 bg-amber-50/70 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-amber-950">
+                  <UserCheck className="w-4 h-4 text-amber-700" />
+                  Pending Registration Approvals ({pendingRegistrations.length})
+                </div>
+                <span className="text-[11px] font-semibold text-amber-800">
+                  Organisers &amp; Super Admin
+                </span>
+              </div>
+
+              {pendingRegistrations.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500">
+                  No pending self-registration requests right now. New sign-ups will appear here for approval before they can log in.
+                </div>
+              ) : (
+                <div className="divide-y divide-amber-100">
+                  {pendingRegistrations.map((org) => {
+                    const selectedRole = approvalRoles[org.id] ?? 'organiser';
+                    const isBusy = reviewingId === org.id;
+                    return (
+                      <div
+                        key={org.id}
+                        className="p-4 flex flex-wrap items-center justify-between gap-3 bg-amber-50/20"
+                      >
+                        <div>
+                          <div className="font-bold text-sm text-slate-900">{org.full_name}</div>
+                          <div className="text-xs text-slate-500">
+                            {org.email} • Requested {formatDateTime(org.created_at)}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={selectedRole}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setApprovalRoles((prev) => ({
+                                ...prev,
+                                [org.id]: e.target.value as OrganiserRole,
+                              }))
+                            }
+                            aria-label={`Select role for ${org.full_name}`}
+                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800"
+                          >
+                            <option value="organiser">Organiser</option>
+                            <option value="viewer">Viewer</option>
+                            {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleReviewRequest(org, 'approved')}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleReviewRequest(org, 'rejected')}
+                            className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
             <div className="px-4 py-3 border-b border-slate-100 text-sm font-extrabold text-slate-900">
-              Committee Team ({organisers.length})
+              Committee Team ({approvedTeam.length})
             </div>
             <div className="divide-y divide-slate-100">
-              {organisers.map((org) => (
+              {approvedTeam.map((org) => (
                 <div
                   key={org.id}
                   className="p-4 flex flex-wrap items-center justify-between gap-3"
@@ -484,6 +772,41 @@ export function SettingsView() {
               ))}
             </div>
           </div>
+
+          {canEdit && rejectedRegistrations.length > 0 && (
+            <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
+              <div className="px-4 py-2.5 border-b border-slate-100 text-xs font-extrabold text-slate-600">
+                Rejected Registrations ({rejectedRegistrations.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {rejectedRegistrations.map((org) => (
+                  <div
+                    key={org.id}
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-800">{org.full_name}</span>
+                      <span className="text-slate-500 ml-2">{org.email}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 font-bold text-[11px]">
+                        Rejected
+                      </span>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => startEditOrganiser(org)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {isSuperAdmin && (
             <form

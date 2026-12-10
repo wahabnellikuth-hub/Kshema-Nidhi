@@ -54,12 +54,19 @@ export function MemberFormModal({
   }, [editingMember, isOpen, suggestedSerial]);
 
   const normalizedMobile = normalizeMobileNumber(mobileNumber);
-  const duplicateMobileMember = members.find(
-    (m) =>
-      m.id !== editingMember?.id &&
-      normalizeMobileNumber(m.mobile_number) === normalizedMobile &&
-      normalizedMobile.length >= 10
-  );
+  const matchingMobileMembers =
+    normalizedMobile.length >= 5
+      ? members.filter((m) => {
+          if (m.id === editingMember?.id) return false;
+          const mNorm = normalizeMobileNumber(m.mobile_number);
+          if (!mNorm) return false;
+          return normalizedMobile.length >= 10
+            ? mNorm === normalizedMobile
+            : mNorm.includes(normalizedMobile);
+        })
+      : [];
+  const hasExactMobileMatch =
+    normalizedMobile.length >= 10 && matchingMobileMembers.length > 0;
 
   const hasFinancialHistory = Boolean(
     editingMember &&
@@ -189,11 +196,33 @@ export function MemberFormModal({
             placeholder="10-digit mobile number"
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none text-sm tabular-nums"
           />
-          {duplicateMobileMember && (
-            <p className="text-xs text-amber-700 mt-1">
-              Note: Mobile number matches existing member #{duplicateMobileMember.serial_number}{' '}
-              {duplicateMobileMember.full_name}.
-            </p>
+          {matchingMobileMembers.length > 0 && (
+            <div className="mt-1.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+              <div className="font-bold">
+                {hasExactMobileMatch
+                  ? 'Number already registered (allowed for shared family/reminder numbers):'
+                  : 'Similar existing number found:'}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {matchingMobileMembers.slice(0, 6).map((m) => (
+                  <span
+                    key={m.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-[11px] font-semibold text-slate-800"
+                  >
+                    <span className="text-blue-700 font-extrabold">#{m.serial_number}</span>
+                    <span>{m.full_name}</span>
+                    {!hasExactMobileMatch && (
+                      <span className="text-slate-400 tabular-nums">({m.mobile_number})</span>
+                    )}
+                  </span>
+                ))}
+                {matchingMobileMembers.length > 6 && (
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    +{matchingMobileMembers.length - 6} more
+                  </span>
+                )}
+              </div>
+            </div>
           )}
         </div>
 

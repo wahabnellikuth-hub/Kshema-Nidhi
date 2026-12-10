@@ -1,7 +1,15 @@
 import { useState } from 'react';
-import { CheckCircle2, Clock, RotateCcw, Plus } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  RotateCcw,
+  Plus,
+  Edit3,
+  CalendarCheck2,
+  Hourglass,
+} from 'lucide-react';
 import { Modal } from '../ui/Modal';
-import type { Member, MemberLoanMonthStatus } from '../../types/database';
+import type { LoanPayment, Member, MemberLoanMonthStatus } from '../../types/database';
 import { useApp } from '../../context/AppContext';
 import { formatDateTime, formatINR } from '../../utils/formatters';
 import { getMonthLabel } from '../../utils/periods';
@@ -12,6 +20,11 @@ interface LoanDetailsModalProps {
   member: Member | null;
   loanStatus: MemberLoanMonthStatus | null;
   onRecordLoanInstallment: (member: Member, loanStatus: MemberLoanMonthStatus) => void;
+  onEditLoanPayment?: (
+    member: Member,
+    loanStatus: MemberLoanMonthStatus,
+    loanPayment: LoanPayment
+  ) => void;
 }
 
 export function LoanDetailsModal({
@@ -20,22 +33,34 @@ export function LoanDetailsModal({
   member,
   loanStatus,
   onRecordLoanInstallment,
+  onEditLoanPayment,
 }: LoanDetailsModalProps) {
-  const { canEdit, loanManagementEnabled, loanPayments, reverseLoanPayment } = useApp();
+  const { canEdit, loanPayments, reverseLoanPayment } = useApp();
   const [reversingId, setReversingId] = useState<string | null>(null);
   const [reversalReason, setReversalReason] = useState('');
 
   if (!member || !loanStatus) return null;
 
-  const { loan, totalPaidMonths, remainingMonths, totalPaidAllTime, remainingLoanBalance, schedule } =
-    loanStatus;
+  const {
+    loan,
+    totalPaidMonths,
+    remainingMonths,
+    totalPaidAllTime,
+    remainingLoanBalance,
+    isLoanFullyPaid,
+    advanceDeadlineLabel,
+    nextDueLabel,
+    advancePaidRecords,
+    cooldownInfo,
+    schedule,
+  } = loanStatus;
 
   const allLoanTxs = loanPayments
-    .filter((lp) => lp.loan_id === loan.id)
+    .filter((lp) => lp.loan_id === loan.id && !lp.is_reversed)
     .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
 
   const handleConfirmReverse = async (id: string) => {
-    const ok = await reverseLoanPayment(id, reversalReason);
+    const ok = await reverseLoanPayment(id, reversalReason.trim() || 'Undone by organiser');
     if (ok) {
       setReversingId(null);
       setReversalReason('');
@@ -79,7 +104,90 @@ export function LoanDetailsModal({
           </div>
         </div>
 
-        {loanManagementEnabled && canEdit && !loanStatus.isLoanFullyPaid && (
+        {isLoanFullyPaid && (
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-extrabold text-emerald-900">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Loan Paid in Full ({loan.total_months}/{loan.total_months} Months Completed)</span>
+            </div>
+            {cooldownInfo && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                  cooldownInfo.isBlocked
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {cooldownInfo.isBlocked
+                  ? `Next Loan Locked (${cooldownInfo.monthsRemaining}m left)`
+                  : 'Eligible for Next Loan'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {cooldownInfo && cooldownInfo.isBlocked && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+            <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+              <Hourglass className="w-4 h-4 text-amber-700 shrink-0" />
+              3-Month Waiting Period Before Next Loan
+            </div>
+            <p className="text-amber-900 leading-relaxed">{cooldownInfo.reason}</p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold text-amber-800 pt-0.5 tabular-nums">
+              <span>Completed: {cooldownInfo.completedMonthLabel}</span>
+              <span>Remaining: {cooldownInfo.monthsRemaining} month(s)</span>
+              <span>Next Loan From: {cooldownInfo.eligibleFromLabel}</span>
+            </div>
+          </div>
+        )}
+
+        {!isLoanFullyPaid && advanceDeadlineLabel && (
+          <div className="p-3 rounded-2xl bg-teal-50 border border-teal-200 text-xs text-teal-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              <CalendarCheck2 className="w-4 h-4 text-teal-700 shrink-0" />
+              <span>Advance Paid Deadline: {advanceDeadlineLabel} (No dues till then)</span>
+            </div>
+            {nextDueLabel && (
+              <span className="px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[11px] font-bold text-teal-800">
+                Next Due: {nextDueLabel}
+              </span>
+            )}
+          </div>
+        )}
+
+        {advancePaidRecords.length > 0 && (
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+            <h3 className="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider">
+              Advance Payment Details
+            </h3>
+            <div className="space-y-1.5">
+              {advancePaidRecords.map(({ payment, coveredRange, deadlineLabel }) => (
+                <div
+                  key={payment.id}
+                  className="p-2.5 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-extrabold text-emerald-700 tabular-nums">
+                      {formatINR(Number(payment.amount))}
+                    </span>
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold text-[10px]">
+                      {coveredRange}
+                    </span>
+                    <span className="ml-1.5 text-[11px] font-semibold text-slate-600">
+                      • {deadlineLabel}
+                    </span>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Paid on {formatDateTime(payment.payment_date)} • {payment.payment_mode} • By{' '}
+                      {payment.recorded_by_name}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {canEdit && !loanStatus.isLoanFullyPaid && (
           <div className="flex justify-end">
             <button
               type="button"
@@ -105,18 +213,26 @@ export function LoanDetailsModal({
               const slotStyle =
                 slot.state === 'paid' || slot.state === 'prior_paid'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : slot.state === 'partial'
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : slot.state === 'due'
-                      ? 'bg-rose-50 border-rose-300 text-rose-900'
-                      : 'bg-slate-50 border-slate-200 text-slate-600';
+                  : slot.state === 'advance_paid'
+                    ? 'bg-teal-50 border-teal-200 text-teal-900'
+                    : slot.state === 'partial'
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : slot.state === 'due'
+                        ? 'bg-rose-50 border-rose-300 text-rose-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-600';
 
               return (
                 <div key={slot.installmentNumber} className={`p-2.5 rounded-xl border text-xs ${slotStyle}`}>
                   <div className="flex items-center justify-between font-bold">
                     <span>M{slot.installmentNumber}</span>
-                    {slot.state === 'paid' || slot.state === 'prior_paid' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    {slot.state === 'paid' ||
+                    slot.state === 'prior_paid' ||
+                    slot.state === 'advance_paid' ? (
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 ${
+                          slot.state === 'advance_paid' ? 'text-teal-600' : 'text-emerald-600'
+                        }`}
+                      />
                     ) : (
                       <Clock className="w-3.5 h-3.5 opacity-60" />
                     )}
@@ -125,9 +241,11 @@ export function LoanDetailsModal({
                   <div className="text-[10px] mt-0.5 tabular-nums">
                     {slot.state === 'prior_paid'
                       ? `Prior: ${formatINR(slot.paidAmount)}`
-                      : slot.paidAmount > 0
-                        ? `Paid: ${formatINR(slot.paidAmount)}`
-                        : `Due: ${formatINR(slot.expectedAmount)}`}
+                      : slot.state === 'advance_paid'
+                        ? `Adv: ${formatINR(slot.paidAmount)}${slot.coveredByLabel ? ` (${slot.coveredByLabel})` : ''}`
+                        : slot.paidAmount > 0
+                          ? `Paid: ${formatINR(slot.paidAmount)}`
+                          : `Due: ${formatINR(slot.expectedAmount)}`}
                   </div>
                 </div>
               );
@@ -165,36 +283,60 @@ export function LoanDetailsModal({
                       {formatDateTime(lp.payment_date)} • By {lp.recorded_by_name}
                     </div>
                   </div>
-                  {loanManagementEnabled && canEdit && !lp.is_reversed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReversingId(lp.id);
-                        setReversalReason('');
-                      }}
-                      className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
-                      title="Reverse loan payment"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
+                  {canEdit && !lp.is_reversed && (
+                    <div className="flex items-center gap-1">
+                      {onEditLoanPayment && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onEditLoanPayment(member, loanStatus, lp);
+                          }}
+                          className="p-1.5 rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-500"
+                          title="Edit loan payment"
+                          aria-label="Edit loan payment"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReversingId(lp.id);
+                          setReversalReason('');
+                        }}
+                        className="p-1.5 rounded-lg bg-orange-600 text-white hover:bg-orange-700"
+                        title="Undo / Reverse loan payment"
+                        aria-label="Undo loan payment"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
 
                 {reversingId === lp.id && (
-                  <div className="mt-2 pt-2 border-t border-slate-100 flex gap-2">
+                  <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-2">
                     <input
                       type="text"
                       value={reversalReason}
                       onChange={(e) => setReversalReason(e.target.value)}
-                      placeholder="Reversal reason..."
-                      className="flex-1 px-2.5 py-1 rounded-lg border border-red-200 text-xs outline-none"
+                      placeholder="Reason (optional, defaults to Undone)..."
+                      className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg border border-red-200 text-xs outline-none"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setReversingId(null)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleConfirmReverse(lp.id)}
                       className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold"
                     >
-                      Reverse
+                      Confirm Undo
                     </button>
                   </div>
                 )}

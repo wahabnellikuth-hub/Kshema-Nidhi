@@ -1,4 +1,5 @@
 import type {
+  AdvancePaymentDetail,
   DailyLoanReportSummary,
   LoanPayment,
   LoanScheduleItem,
@@ -7,6 +8,7 @@ import type {
   MemberLoanMonthStatus,
   MonthlyLoanSummary,
   MonthlyPeriod,
+  NextLoanCooldownInfo,
 } from '../types/database';
 import { toLocalDateKey } from './formatters';
 import { getMonthLabel, getNextPeriod, getPeriodKey } from './periods';
@@ -72,9 +74,10 @@ export function computeMemberLoanMonthStatus(params: {
   } = params;
 
   const periodById = new Map(monthlyPeriods.map((p) => [p.id, p]));
-  const activePayments = allLoanPayments
+  const activePaymentsDesc = allLoanPayments
     .filter((lp) => lp.loan_id === loan.id && !lp.is_reversed)
     .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
+  const activePaymentsAsc = [...activePaymentsDesc].reverse();
 
   const first = getFirstInstallmentPeriod(loan.disbursed_year, loan.disbursed_month);
   const selectedKey = getPeriodKey(selectedYear, selectedMonth);
@@ -86,50 +89,134 @@ export function computeMemberLoanMonthStatus(params: {
       ? monthDiffFromFirst + 1
       : null;
 
-  // Payments grouped by period key
-  const paidByPeriodKey = new Map<string, number>();
-  for (const lp of activePayments) {
-    const p = periodById.get(lp.monthly_period_id);
-    if (!p) continue;
-    paidByPeriodKey.set(
-      p.period_key,
-      (paidByPeriodKey.get(p.period_key) ?? 0) + Number(lp.amount)
-    );
+  const totalLoanAmount = Number(loan.loan_amount);
+  const baseInstallment = Math.max(1, Number(loan.monthly_installment));
+
+  interface InternalSlot {
+    installmentNumber: number;
+    year: number;
+    month: number;
+    periodKey: string;
+    label: string;
+    isPrior: boolean;
+    expectedAmount: number;
+    paidAmount: number;
+    advanceBeforeSelected: number;
+    coveredByLabel: string | null;
   }
 
-  const appPaidTotal = activePayments.reduce((sum, lp) => sum + Number(lp.amount), 0);
-  const totalPaidAllTime = Number(loan.prior_paid_amount) + appPaidTotal;
-  const remainingLoanBalance = Math.max(0, Number(loan.loan_amount) - totalPaidAllTime);
-  const isLoanFullyPaid = remainingLoanBalance <= 0.001 || loan.status === 'completed';
+  const slots: InternalSlot[] = [];
+  let cursor = { ...first };
+  let cumulativeExpected = 0;
+  for (let i = 1; i <= loan.total_months; i += 1) {
+    const key = getPeriodKey(cursor.year, cursor.month);
+    const label = getMonthLabel(cursor.year, cursor.month);
+    const isLast = i === loan.total_months;
+    const remainingTotal = Math.max(0, totalLoanAmount - cumulativeExpected);
+    const expected = isLast ? remainingTotal : Math.min(baseInstallment, remainingTotal);
+    cumulativeExpected += expected;
+    const isPrior = i <= loan.prior_paid_months;
 
-  // Calculate how much balance remained entering the selected month
-  let paidBeforeSelectedMonth = Number(loan.prior_paid_amount);
-  for (const lp of activePayments) {
-    const p = periodById.get(lp.monthly_period_id);
-    if (!p) continue;
-    if (p.year < selectedYear || (p.year === selectedYear && p.month < selectedMonth)) {
-      paidBeforeSelectedMonth += Number(lp.amount);
+    slots.push({
+      installmentNumber: i,
+      year: cursor.year,
+      month: cursor.month,
+      periodKey: key,
+      label,
+      isPrior,
+      expectedAmount: expected,
+      paidAmount: isPrior ? expected : 0,
+      advanceBeforeSelected: 0,
+      coveredByLabel: null,
+    });
+    cursor = getNextPeriod(cursor.year, cursor.month);
+  }
+
+  // Cascade every chronological payment across unpaid schedule slots (handling advance months cleanly)
+  const advancePaidRecords: AdvancePaymentDetail[] = [];
+  for (const lp of activePaymentsAsc) {
+    const lpPeriod = periodById.get(lp.monthly_period_id);
+    const lpYear = lpPeriod?.year ?? new Date(lp.payment_date).getFullYear();
+    const lpMonth = lpPeriod?.month ?? new Date(lp.payment_date).getMonth() + 1;
+    const lpKey = lpPeriod?.period_key ?? getPeriodKey(lpYear, lpMonth);
+    const lpLabel = getMonthLabel(lpYear, lpMonth);
+
+    let left = Number(lp.amount);
+    const touchedSlots: Array<{ slot: InternalSlot; partialLeft: number }> = [];
+
+    for (const slot of slots) {
+      if (left <= 0.001) break;
+      const need = slot.expectedAmount - slot.paidAmount;
+      if (need <= 0.001) continue;
+      const take = Math.min(left, need);
+      slot.paidAmount += take;
+      if (slot.periodKey > lpKey) {
+        slot.coveredByLabel = slot.coveredByLabel ?? lpLabel;
+      }
+      if (lpKey < selectedKey) {
+        slot.advanceBeforeSelected += take;
+      }
+      touchedSlots.push({ slot, partialLeft: Math.max(0, slot.expectedAmount - slot.paidAmount) });
+      left -= take;
+    }
+
+    const coversFutureSlot = touchedSlots.some((t) => t.slot.periodKey > lpKey);
+    if (touchedSlots.length > 1 || coversFutureSlot) {
+      const firstTouched = touchedSlots[0].slot;
+      const fullTouched = touchedSlots.filter((t) => t.partialLeft <= 0.001);
+      const lastTouched = touchedSlots[touchedSlots.length - 1];
+      const rangeEnd = fullTouched.length > 0 ? fullTouched[fullTouched.length - 1].slot : lastTouched.slot;
+      const coveredRange =
+        firstTouched.installmentNumber === rangeEnd.installmentNumber
+          ? `M${firstTouched.installmentNumber}`
+          : `M${firstTouched.installmentNumber}–M${rangeEnd.installmentNumber}`;
+      const deadlineLabel =
+        lastTouched.partialLeft > 0.001
+          ? `Till ${rangeEnd.label} (M${lastTouched.slot.installmentNumber} partial)`
+          : `Covered till ${lastTouched.slot.label}`;
+
+      advancePaidRecords.push({
+        payment: lp,
+        coveredRange,
+        deadlineLabel,
+      });
     }
   }
-  const remainingEnteringSelectedMonth = Math.max(
-    0,
-    Number(loan.loan_amount) - paidBeforeSelectedMonth
-  );
+
+  const appPaidTotal = activePaymentsDesc.reduce((sum, lp) => sum + Number(lp.amount), 0);
+  const totalPaidAllTime = Number(loan.prior_paid_amount) + appPaidTotal;
+  const remainingLoanBalance = Math.max(0, totalLoanAmount - totalPaidAllTime);
+  const isLoanFullyPaid = remainingLoanBalance <= 0.001 || loan.status === 'completed';
 
   const monthPayments = selectedPeriodId
-    ? activePayments.filter((lp) => lp.monthly_period_id === selectedPeriodId)
+    ? activePaymentsDesc.filter((lp) => lp.monthly_period_id === selectedPeriodId)
     : [];
   const paidInSelectedMonth = monthPayments.reduce((sum, lp) => sum + Number(lp.amount), 0);
 
+  const selectedSlot =
+    installmentNumberInSelectedMonth !== null
+      ? slots[installmentNumberInSelectedMonth - 1]
+      : null;
+
   const isInActiveSchedule =
     loan.status !== 'cancelled' &&
-    installmentNumberInSelectedMonth !== null &&
-    installmentNumberInSelectedMonth > loan.prior_paid_months &&
-    remainingEnteringSelectedMonth > 0.001;
+    selectedSlot !== null &&
+    !selectedSlot.isPrior &&
+    !isLoanFullyPaid;
 
-  const dueAmountInSelectedMonth = isInActiveSchedule
-    ? Math.min(Number(loan.monthly_installment), remainingEnteringSelectedMonth)
+  const dueAfterPriorAdvance = selectedSlot
+    ? Math.max(0, selectedSlot.expectedAmount - selectedSlot.advanceBeforeSelected)
     : 0;
+
+  const isAdvanceCoveredInSelectedMonth = Boolean(
+    selectedSlot &&
+      !selectedSlot.isPrior &&
+      selectedSlot.advanceBeforeSelected > 0.001 &&
+      dueAfterPriorAdvance <= 0.001
+  );
+
+  const dueAmountInSelectedMonth =
+    isInActiveSchedule && dueAfterPriorAdvance > 0.001 ? dueAfterPriorAdvance : 0;
 
   const isDueInSelectedMonth = isInActiveSchedule && dueAmountInSelectedMonth > 0.001;
   const remainingInSelectedMonth = Math.max(0, dueAmountInSelectedMonth - paidInSelectedMonth);
@@ -139,54 +226,107 @@ export function computeMemberLoanMonthStatus(params: {
 
   const totalPaidMonths = isLoanFullyPaid
     ? loan.total_months
-    : Math.min(
-        loan.total_months,
-        Math.floor(totalPaidAllTime / Math.max(1, Number(loan.monthly_installment)))
-      );
+    : Math.min(loan.total_months, Math.floor(totalPaidAllTime / baseInstallment));
   const remainingMonths = Math.max(0, loan.total_months - totalPaidMonths);
 
-  // Build N-month schedule
-  const schedule: LoanScheduleItem[] = [];
-  let cursor = { ...first };
-  for (let i = 1; i <= loan.total_months; i += 1) {
-    const key = getPeriodKey(cursor.year, cursor.month);
-    const label = getMonthLabel(cursor.year, cursor.month);
-    const isPrior = i <= loan.prior_paid_months;
-    const paidInSlot = isPrior
-      ? Number(loan.monthly_installment)
-      : paidByPeriodKey.get(key) ?? 0;
-
+  // Build final schedule items
+  const schedule: LoanScheduleItem[] = slots.map((slot) => {
     let state: LoanScheduleItem['state'];
-    if (isPrior) {
+    if (slot.isPrior) {
       state = 'prior_paid';
-    } else if (paidInSlot + 0.001 >= Number(loan.monthly_installment)) {
-      state = 'paid';
-    } else if (paidInSlot > 0) {
+    } else if (slot.paidAmount + 0.001 >= slot.expectedAmount) {
+      state = slot.coveredByLabel ? 'advance_paid' : 'paid';
+    } else if (slot.paidAmount > 0.001) {
       state = 'partial';
-    } else if (key <= selectedKey) {
+    } else if (slot.periodKey <= selectedKey) {
       state = 'due';
     } else {
       state = 'upcoming';
     }
 
-    schedule.push({
-      installmentNumber: i,
-      year: cursor.year,
-      month: cursor.month,
-      periodKey: key,
-      label,
+    return {
+      installmentNumber: slot.installmentNumber,
+      year: slot.year,
+      month: slot.month,
+      periodKey: slot.periodKey,
+      label: slot.label,
       state,
-      paidAmount: paidInSlot,
-      expectedAmount: Number(loan.monthly_installment),
-    });
+      paidAmount: slot.paidAmount,
+      expectedAmount: slot.expectedAmount,
+      coveredByLabel: slot.coveredByLabel,
+    };
+  });
 
-    cursor = getNextPeriod(cursor.year, cursor.month);
+  // Compute advance deadline & next due month across full schedule
+  let lastCoveredSlot: InternalSlot | null = null;
+  let firstUnpaidSlot: InternalSlot | null = null;
+  for (const slot of slots) {
+    if (slot.paidAmount + 0.001 >= slot.expectedAmount) {
+      lastCoveredSlot = slot;
+    } else if (!firstUnpaidSlot) {
+      firstUnpaidSlot = slot;
+    }
+  }
+  const hasFutureCoverageBeyondSelected = Boolean(
+    !isLoanFullyPaid &&
+      lastCoveredSlot &&
+      !lastCoveredSlot.isPrior &&
+      (lastCoveredSlot.periodKey > selectedKey || isAdvanceCoveredInSelectedMonth)
+  );
+  const advanceDeadlineLabel = hasFutureCoverageBeyondSelected && lastCoveredSlot
+    ? `${lastCoveredSlot.label} (M${lastCoveredSlot.installmentNumber})`
+    : null;
+  const nextDueLabel =
+    !isLoanFullyPaid && firstUnpaidSlot
+      ? `${firstUnpaidSlot.label} (M${firstUnpaidSlot.installmentNumber})`
+      : null;
+
+  // Compute 3-month cooldown after loan completion
+  let cooldownInfo: NextLoanCooldownInfo | null = null;
+  if (isLoanFullyPaid && loan.status !== 'cancelled') {
+    let completedYear = loan.disbursed_year;
+    let completedMonth = loan.disbursed_month;
+    if (activePaymentsDesc.length > 0) {
+      const latestLp = activePaymentsDesc[0];
+      const lpPeriod = periodById.get(latestLp.monthly_period_id);
+      completedYear = lpPeriod?.year ?? new Date(latestLp.payment_date).getFullYear();
+      completedMonth = lpPeriod?.month ?? new Date(latestLp.payment_date).getMonth() + 1;
+    } else if (loan.prior_paid_months > 0) {
+      let c = { year: loan.disbursed_year, month: loan.disbursed_month };
+      for (let k = 0; k < loan.prior_paid_months; k += 1) {
+        c = getNextPeriod(c.year, c.month);
+      }
+      completedYear = c.year;
+      completedMonth = c.month;
+    }
+
+    let eligible = { year: completedYear, month: completedMonth };
+    for (let k = 0; k < 4; k += 1) {
+      eligible = getNextPeriod(eligible.year, eligible.month);
+    }
+
+    const monthsDiff = (selectedYear - completedYear) * 12 + (selectedMonth - completedMonth);
+    const isBlocked = monthsDiff < 4;
+    const monthsRemaining = monthsDiff <= 0 ? 3 : Math.max(0, 4 - monthsDiff);
+    const completedMonthLabel = getMonthLabel(completedYear, completedMonth);
+    const eligibleFromLabel = getMonthLabel(eligible.year, eligible.month);
+
+    cooldownInfo = {
+      isBlocked,
+      completedMonthLabel,
+      eligibleFromLabel,
+      monthsRemaining,
+      reason: isBlocked
+        ? `Previous loan completed in ${completedMonthLabel}. Member must complete 3 waiting months (${monthsRemaining} month${monthsRemaining === 1 ? '' : 's'} remaining; eligible from ${eligibleFromLabel}).`
+        : `3-month waiting period completed (eligible since ${eligibleFromLabel}).`,
+    };
   }
 
   return {
     loan,
     installmentNumberInSelectedMonth,
     isDueInSelectedMonth,
+    isAdvanceCoveredInSelectedMonth,
     paidInSelectedMonth,
     dueAmountInSelectedMonth,
     remainingInSelectedMonth,
@@ -196,6 +336,10 @@ export function computeMemberLoanMonthStatus(params: {
     totalPaidAllTime,
     remainingLoanBalance,
     isLoanFullyPaid,
+    advanceDeadlineLabel,
+    nextDueLabel,
+    advancePaidRecords,
+    cooldownInfo,
     monthPayments,
     schedule,
   };
@@ -260,7 +404,11 @@ export function computeMonthlyLoanSummary(params: {
   let pendingLoanMembersCount = 0;
 
   for (const status of loanStatusMap.values()) {
-    if (!status.isDueInSelectedMonth && status.paidInSelectedMonth <= 0) {
+    if (
+      !status.isDueInSelectedMonth &&
+      !status.isAdvanceCoveredInSelectedMonth &&
+      status.paidInSelectedMonth <= 0
+    ) {
       continue;
     }
     totalLoanMembers += 1;

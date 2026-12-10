@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, UserCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, UserCheck, Hourglass } from 'lucide-react';
 import { Modal } from '../ui/Modal';
-import type { Member } from '../../types/database';
+import type { Member, NextLoanCooldownInfo } from '../../types/database';
 import { useApp } from '../../context/AppContext';
 import { formatINR, toLocalDateTimeInputValue } from '../../utils/formatters';
 import {
@@ -15,9 +15,15 @@ interface LoanFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   member: Member | null;
+  cooldownInfo?: NextLoanCooldownInfo | null;
 }
 
-export function LoanFormModal({ isOpen, onClose, member }: LoanFormModalProps) {
+export function LoanFormModal({
+  isOpen,
+  onClose,
+  member,
+  cooldownInfo = null,
+}: LoanFormModalProps) {
   const { selectedYear, selectedMonth, currentOrganiser, issueLoan } = useApp();
 
   const [loanAmount, setLoanAmount] = useState('10000');
@@ -87,6 +93,10 @@ export function LoanFormModal({ isOpen, onClose, member }: LoanFormModalProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (cooldownInfo?.isBlocked) {
+      setError(cooldownInfo.reason);
+      return;
+    }
     if (numericAmount <= 0 || numericMonths <= 0) {
       setError('Enter a valid loan amount and number of months.');
       return;
@@ -123,6 +133,16 @@ export function LoanFormModal({ isOpen, onClose, member }: LoanFormModalProps) {
         {error && (
           <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
             {error}
+          </div>
+        )}
+
+        {cooldownInfo?.isBlocked && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+            <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+              <Hourglass className="w-4 h-4 text-amber-700 shrink-0" />
+              Next Loan Restricted (3-Month Waiting Period)
+            </div>
+            <p>{cooldownInfo.reason}</p>
           </div>
         )}
 
@@ -274,8 +294,8 @@ export function LoanFormModal({ isOpen, onClose, member }: LoanFormModalProps) {
         <div className="flex flex-col items-center gap-1.5 pt-1">
           <button
             type="submit"
-            disabled={saving}
-            className="w-full max-w-xs py-2.5 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-extrabold text-sm shadow-xs"
+            disabled={saving || Boolean(cooldownInfo?.isBlocked)}
+            className="w-full max-w-xs py-2.5 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-xs"
           >
             {saving ? 'Saving Loan...' : 'Save & Activate Loan'}
           </button>

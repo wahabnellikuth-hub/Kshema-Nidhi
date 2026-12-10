@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { useApp } from '../../context/AppContext';
 import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import { formatINR } from '../../utils/formatters';
 import { getMonthLabel, getShortMonthLabel, listPeriodsFromStart } from '../../utils/periods';
 import { exportMonthlyReportToExcel, exportMonthlyReportToPDF } from '../../utils/exports';
@@ -21,6 +22,8 @@ export function MonthlyReportsPanel() {
   const {
     members,
     payments,
+    memberLoans,
+    loanPayments,
     monthlyPeriods,
     selectedPeriod,
     selectedPeriodKey,
@@ -46,21 +49,57 @@ export function MonthlyReportsPanel() {
     return payments.filter((p) => p.monthly_period_id === selectedPeriod.id);
   }, [payments, selectedPeriod]);
 
+  const periodLoanPayments = useMemo(() => {
+    if (!selectedPeriod) return [];
+    return loanPayments.filter((lp) => lp.monthly_period_id === selectedPeriod.id);
+  }, [loanPayments, selectedPeriod]);
+
+  const loansById = useMemo(
+    () => new Map(memberLoans.map((l) => [l.id, l])),
+    [memberLoans]
+  );
+
+  const loanStatusMap = useMemo(() => {
+    if (memberLoans.length === 0) return undefined;
+    return buildMemberLoanStatusMap({
+      members,
+      loans: memberLoans,
+      allLoanPayments: loanPayments,
+      monthlyPeriods,
+      selectedYear,
+      selectedMonth,
+      selectedPeriodId: selectedPeriod?.id ?? null,
+    });
+  }, [
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    selectedMonth,
+    selectedPeriod?.id,
+    selectedYear,
+  ]);
+
   const memberStatuses = useMemo(
-    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount),
-    [members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(members, periodPayments, {
-        period_key: selectedPeriodKey,
-        minimum_amount: minimumAmount,
-      }),
-    [members, minimumAmount, periodPayments, selectedPeriodKey]
+      computeMonthlySummary(
+        members,
+        periodPayments,
+        {
+          period_key: selectedPeriodKey,
+          minimum_amount: minimumAmount,
+        },
+        loanStatusMap
+      ),
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
-  // Build permanent archive list from April 2026 onwards
+  // Build permanent archive list from January 2026 onwards
   const archiveRows = useMemo(() => {
     const now = new Date();
     const maxPeriodYear = monthlyPeriods.reduce(
@@ -80,10 +119,27 @@ export function MonthlyReportsPanel() {
         ? payments.filter((p) => p.monthly_period_id === dbPeriod.id)
         : [];
       const minAmt = Number(dbPeriod?.minimum_amount ?? settings.default_minimum_contribution ?? 200);
-      const monthSummary = computeMonthlySummary(members, pPayments, {
-        period_key: entry.key,
-        minimum_amount: minAmt,
-      });
+      const monthLoanMap =
+        memberLoans.length > 0
+          ? buildMemberLoanStatusMap({
+              members,
+              loans: memberLoans,
+              allLoanPayments: loanPayments,
+              monthlyPeriods,
+              selectedYear: entry.year,
+              selectedMonth: entry.month,
+              selectedPeriodId: dbPeriod?.id ?? null,
+            })
+          : undefined;
+      const monthSummary = computeMonthlySummary(
+        members,
+        pPayments,
+        {
+          period_key: entry.key,
+          minimum_amount: minAmt,
+        },
+        monthLoanMap
+      );
 
       return {
         ...entry,
@@ -92,7 +148,16 @@ export function MonthlyReportsPanel() {
         summary: monthSummary,
       };
     });
-  }, [members, monthlyPeriods, payments, selectedMonth, selectedYear, settings.default_minimum_contribution]);
+  }, [
+    loanPayments,
+    memberLoans,
+    members,
+    monthlyPeriods,
+    payments,
+    selectedMonth,
+    selectedYear,
+    settings.default_minimum_contribution,
+  ]);
 
   const chartData = useMemo(
     () =>
@@ -131,6 +196,8 @@ export function MonthlyReportsPanel() {
                   memberStatuses,
                   payments: periodPayments,
                   membersById: memberMap,
+                  loanPayments: periodLoanPayments,
+                  loansById,
                 })
               }
               className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5"
@@ -220,7 +287,7 @@ export function MonthlyReportsPanel() {
           <h3 className="text-sm font-extrabold text-slate-900">
             Month-wise Collection Comparison (UPI vs Cash)
           </h3>
-          <p className="text-xs text-slate-500">Permanent archive starting April 2026</p>
+          <p className="text-xs text-slate-500">Permanent archive starting January 2026</p>
         </div>
 
         <div className="h-64 w-full">
@@ -244,7 +311,7 @@ export function MonthlyReportsPanel() {
       <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
         <div className="px-4 py-3.5 border-b border-slate-100">
           <h3 className="text-sm font-extrabold text-slate-900">
-            Monthly Archive (April 2026 Onwards)
+            Monthly Archive (January 2026 Onwards)
           </h3>
         </div>
         <div className="overflow-x-auto">

@@ -34,7 +34,7 @@ import { DailyReportModal } from './DailyReportModal';
 interface DashboardViewProps {
   onOpenReminders: () => void;
   onOpenStatusGenerator: () => void;
-  onGoToPayments: () => void;
+  onGoToPayments: (filter?: 'paid' | 'pending') => void;
   onGoToMembers: () => void;
 }
 
@@ -95,14 +95,8 @@ export function DashboardView({
   ]);
 
   const memberStatuses = useMemo(
-    () =>
-      computeMemberMonthlyStatuses(
-        members,
-        periodPayments,
-        minimumAmount,
-        loanManagementEnabled ? loanStatusMap : undefined
-      ),
-    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
@@ -114,9 +108,9 @@ export function DashboardView({
           period_key: selectedPeriodKey,
           minimum_amount: minimumAmount,
         },
-        loanManagementEnabled ? loanStatusMap : undefined
+        loanStatusMap
       ),
-    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthlyLoanSummary = useMemo(() => {
@@ -219,9 +213,15 @@ export function DashboardView({
               Collected
               <span className="hidden sm:inline"> ({monthLabel})</span>
             </span>
-            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+            <button
+              type="button"
+              onClick={() => onGoToPayments()}
+              className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 active:scale-95 flex items-center justify-center shrink-0 transition-all cursor-pointer"
+              title="View payment records"
+              aria-label="View payment records"
+            >
               <IndianRupee className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
+            </button>
           </div>
           <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">
             {formatINR(summary.totalCollected)}
@@ -248,18 +248,7 @@ export function DashboardView({
         </div>
 
         {/* D. Total Active Members (Indigo/Slate) */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onGoToMembers}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onGoToMembers();
-            }
-          }}
-          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-white border border-slate-200 text-slate-900 p-3.5 sm:p-5 shadow-xs hover:border-blue-300 transition-all flex flex-col justify-between"
-        >
+        <div className="text-left rounded-2xl sm:rounded-3xl bg-white border border-slate-200 text-slate-900 p-3.5 sm:p-5 shadow-xs flex flex-col justify-between">
           <div className="flex items-start justify-between gap-1">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 leading-tight">
               Total Members
@@ -267,11 +256,8 @@ export function DashboardView({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyMemberList('all');
-                }}
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
+                onClick={() => void handleCopyMemberList('all')}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 flex items-center justify-center transition-all cursor-pointer"
                 title="Copy Complete Members Status list for WhatsApp"
                 aria-label="Copy Complete Members Status list for WhatsApp"
               >
@@ -281,9 +267,15 @@ export function DashboardView({
                   <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
-              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={onGoToMembers}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 flex items-center justify-center transition-all cursor-pointer"
+                title="View members list"
+                aria-label="View members list"
+              >
                 <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
+              </button>
             </div>
           </div>
           <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 text-slate-900 tabular-nums leading-tight">
@@ -299,18 +291,7 @@ export function DashboardView({
         </div>
 
         {/* B. Paid Members (Blue) */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onGoToPayments}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onGoToPayments();
-            }
-          }}
-          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-blue-600 to-blue-700 text-white p-3.5 sm:p-5 shadow-md shadow-blue-600/15 hover:brightness-105 transition-all flex flex-col justify-between"
-        >
+        <div className="text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-blue-600 to-blue-700 text-white p-3.5 sm:p-5 shadow-md shadow-blue-600/15 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-1">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-blue-100 leading-tight">
               Paid
@@ -319,11 +300,8 @@ export function DashboardView({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyMemberList('paid');
-                }}
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                onClick={() => void handleCopyMemberList('paid')}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 active:scale-95 flex items-center justify-center transition-all cursor-pointer"
                 title="Copy Paid Members list for WhatsApp"
                 aria-label="Copy Paid Members list for WhatsApp"
               >
@@ -333,9 +311,15 @@ export function DashboardView({
                   <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
-              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => onGoToPayments('paid')}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 active:scale-95 flex items-center justify-center transition-all cursor-pointer"
+                title="View paid members"
+                aria-label="View paid members"
+              >
                 <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
+              </button>
             </div>
           </div>
           <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">
@@ -349,18 +333,7 @@ export function DashboardView({
         </div>
 
         {/* C. Pending Members (Red) */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={onGoToPayments}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onGoToPayments();
-            }
-          }}
-          className="cursor-pointer text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-red-500 to-rose-600 text-white p-3.5 sm:p-5 shadow-md shadow-red-600/15 hover:brightness-105 transition-all flex flex-col justify-between"
-        >
+        <div className="text-left rounded-2xl sm:rounded-3xl bg-gradient-to-br from-red-500 to-rose-600 text-white p-3.5 sm:p-5 shadow-md shadow-red-600/15 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-1">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-red-100 leading-tight">
               Pending
@@ -369,11 +342,8 @@ export function DashboardView({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleCopyMemberList('pending');
-                }}
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                onClick={() => void handleCopyMemberList('pending')}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 active:scale-95 flex items-center justify-center transition-all cursor-pointer"
                 title="Copy Pending Members list for WhatsApp"
                 aria-label="Copy Pending Members list for WhatsApp"
               >
@@ -383,9 +353,15 @@ export function DashboardView({
                   <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
-              <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => onGoToPayments('pending')}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 active:scale-95 flex items-center justify-center transition-all cursor-pointer"
+                title="View pending members"
+                aria-label="View pending members"
+              >
                 <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
+              </button>
             </div>
           </div>
           <div className="text-2xl sm:text-4xl font-extrabold mt-1.5 sm:mt-2 tabular-nums leading-tight">

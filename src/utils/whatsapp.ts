@@ -198,7 +198,7 @@ export function buildCategoryMembersWhatsAppText(params: {
 }
 
 export function buildStatusText(params: {
-  organisationName: string;
+  organisationName?: string;
   monthLabel: string;
   summary: MonthlySummary;
   loanSummary?: MonthlyLoanSummary | null;
@@ -206,7 +206,6 @@ export function buildStatusText(params: {
   generatedAt?: Date | null;
 }): string {
   const {
-    organisationName,
     monthLabel,
     summary,
     loanSummary,
@@ -215,7 +214,7 @@ export function buildStatusText(params: {
   } = params;
 
   const lines = [
-    `*${organisationName}*`,
+    '*ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി*',
     `Monthly Collection Status — *${monthLabel}*`,
     ...(generatedAt ? [`Updated: ${formatExactDateTime(generatedAt)}`] : []),
     '',
@@ -248,8 +247,7 @@ export function buildStatusText(params: {
 
   lines.push(
     '',
-    'Jazakallahu Khairan to all contributors.',
-    '_Chundamanna Mahallu Kshemanidhi Committee_'
+    '_ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി_'
   );
 
   return lines.join('\n');
@@ -617,7 +615,7 @@ export async function downloadStatusReportImage(params: {
   ctx.font = '500 22px Inter, sans-serif';
   const footerText = generatedAt
     ? `Generated: ${formatExactDateTime(generatedAt)} • Chundamanna Mahallu Kshemanidhi`
-    : 'Established April 2026 • Generated from Verified Kshemanidhi Records';
+    : 'Established January 2026 • Generated from Verified Kshemanidhi Records';
   ctx.fillText(footerText, 64, 1164);
 
   const maxBytes = 2 * 1024 * 1024;

@@ -75,10 +75,13 @@ describe('PDF extraction & WhatsApp helpers', () => {
       generatedAt: new Date('2026-12-08T18:09:05.000Z'),
     });
 
+    expect(defaultText).toContain('*ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി*');
     expect(defaultText).toContain('Total Active Members: 120');
     expect(defaultText).toContain('Paid Members: 90');
     expect(defaultText).toContain('Pending Members: 30');
     expect(defaultText).toContain('Updated:');
+    expect(defaultText).toContain('_ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി_');
+    expect(defaultText).not.toContain('സഹകരിച്ച എല്ലാവർക്കും ജസാക്കല്ലാഹു ഖൈർ.');
     expect(defaultText).not.toContain('Total Collected:');
 
     const withAmountText = buildStatusText({

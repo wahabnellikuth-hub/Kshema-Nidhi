@@ -304,4 +304,129 @@ describe('Interest-free community loan calculations', () => {
     expect(onlyLoanDueMsg).toContain('7-ാം മാസത്തെ വായ്പ തിരിച്ചടവ് (₹1,000)');
     expect(onlyLoanDueMsg).not.toContain('വരിസംഖ്യ (₹200)');
   });
+
+  it('cascades partial advance payments across future months, clears M5-M10 when paid in full, and enforces 3-month cooldown', () => {
+    const periodsExtended: MonthlyPeriod[] = [
+      ...periods,
+      { id: 'p-2027-01', year: 2027, month: 1, period_key: '2027-01', minimum_amount: 200, status: 'open', closed_at: null, closed_by: null, notes: null, created_at: '' },
+      { id: 'p-2027-02', year: 2027, month: 2, period_key: '2027-02', minimum_amount: 200, status: 'open', closed_at: null, closed_by: null, notes: null, created_at: '' },
+      { id: 'p-2027-03', year: 2027, month: 3, period_key: '2027-03', minimum_amount: 200, status: 'open', closed_at: null, closed_by: null, notes: null, created_at: '' },
+      { id: 'p-2027-04', year: 2027, month: 4, period_key: '2027-04', minimum_amount: 200, status: 'open', closed_at: null, closed_by: null, notes: null, created_at: '' },
+    ];
+
+    const loan: MemberLoan = {
+      id: 'loan-adv',
+      member_id: 'm1',
+      loan_amount: 10000,
+      total_months: 10,
+      monthly_installment: 1000,
+      disbursed_year: 2026,
+      disbursed_month: 7,
+      disbursed_date: '2026-07-05T10:00:00Z',
+      prior_paid_months: 4,
+      prior_paid_amount: 4000,
+      status: 'active',
+      notes: null,
+      recorded_by: 'org-1',
+      recorded_by_name: 'Wahab',
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+    };
+
+    // 1. Pay 3 months in Dec 2026 (₹3,000 covers M5 Dec, M6 Jan 2027, M7 Feb 2027)
+    const advPay3m: LoanPayment = {
+      id: 'lp-adv-3m',
+      loan_id: 'loan-adv',
+      member_id: 'm1',
+      monthly_period_id: 'p-2026-12',
+      installment_number: 5,
+      amount: 3000,
+      payment_mode: 'UPI',
+      payment_date: '2026-12-10T10:00:00Z',
+      recorded_by: 'org-1',
+      recorded_by_name: 'Wahab',
+      notes: null,
+      client_request_id: null,
+      is_reversed: false,
+      reversed_by: null,
+      reversed_at: null,
+      reversal_reason: null,
+      created_at: '2026-12-10T10:00:00Z',
+      updated_at: '2026-12-10T10:00:00Z',
+    };
+
+    const janStatus = computeMemberLoanMonthStatus({
+      loan,
+      allLoanPayments: [advPay3m],
+      monthlyPeriods: periodsExtended,
+      selectedYear: 2027,
+      selectedMonth: 1,
+      selectedPeriodId: 'p-2027-01',
+    });
+
+    expect(janStatus.isAdvanceCoveredInSelectedMonth).toBe(true);
+    expect(janStatus.isDueInSelectedMonth).toBe(false);
+    expect(janStatus.remainingInSelectedMonth).toBe(0);
+    expect(janStatus.isMonthLoanPaid).toBe(true);
+    expect(janStatus.advanceDeadlineLabel).toContain('February 2027');
+    expect(janStatus.nextDueLabel).toContain('March 2027 (M8)');
+    expect(janStatus.advancePaidRecords[0].coveredRange).toBe('M5–M7');
+    expect(janStatus.schedule[5].state).toBe('advance_paid');
+
+    // March 2027 (M8) resumes as due
+    const marStatus = computeMemberLoanMonthStatus({
+      loan,
+      allLoanPayments: [advPay3m],
+      monthlyPeriods: periodsExtended,
+      selectedYear: 2027,
+      selectedMonth: 3,
+      selectedPeriodId: 'p-2027-03',
+    });
+    expect(marStatus.isDueInSelectedMonth).toBe(true);
+    expect(marStatus.dueAmountInSelectedMonth).toBe(1000);
+
+    // 2. Pay M5-M10 in full (₹6,000 in Dec 2026) -> Loan Paid + 3-month cooldown till April 2027
+    const fullPayDec: LoanPayment = {
+      ...advPay3m,
+      id: 'lp-full',
+      amount: 6000,
+    };
+
+    const decFullStatus = computeMemberLoanMonthStatus({
+      loan,
+      allLoanPayments: [fullPayDec],
+      monthlyPeriods: periodsExtended,
+      selectedYear: 2026,
+      selectedMonth: 12,
+      selectedPeriodId: 'p-2026-12',
+    });
+    expect(decFullStatus.isLoanFullyPaid).toBe(true);
+    expect(decFullStatus.advancePaidRecords[0].coveredRange).toBe('M5–M10');
+    expect(decFullStatus.cooldownInfo?.isBlocked).toBe(true);
+    expect(decFullStatus.cooldownInfo?.monthsRemaining).toBe(3);
+    expect(decFullStatus.cooldownInfo?.eligibleFromLabel).toBe('April 2027');
+
+    // Check Feb 2027 (still blocked, 2 months left) vs April 2027 (unlocked after 3 waiting months Jan, Feb, Mar)
+    const febCooldown = computeMemberLoanMonthStatus({
+      loan,
+      allLoanPayments: [fullPayDec],
+      monthlyPeriods: periodsExtended,
+      selectedYear: 2027,
+      selectedMonth: 2,
+      selectedPeriodId: 'p-2027-02',
+    });
+    expect(febCooldown.cooldownInfo?.isBlocked).toBe(true);
+    expect(febCooldown.cooldownInfo?.monthsRemaining).toBe(2);
+
+    const aprUnlocked = computeMemberLoanMonthStatus({
+      loan,
+      allLoanPayments: [fullPayDec],
+      monthlyPeriods: periodsExtended,
+      selectedYear: 2027,
+      selectedMonth: 4,
+      selectedPeriodId: 'p-2027-04',
+    });
+    expect(aprUnlocked.cooldownInfo?.isBlocked).toBe(false);
+    expect(aprUnlocked.cooldownInfo?.monthsRemaining).toBe(0);
+  });
 });

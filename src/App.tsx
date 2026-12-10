@@ -165,7 +165,9 @@ function AppRoutes() {
               <DashboardView
                 onOpenReminders={() => setRemindersOpen(true)}
                 onOpenStatusGenerator={() => setStatusGenOpen(true)}
-                onGoToPayments={() => navigate('/payments')}
+                onGoToPayments={(filter) =>
+                  navigate(filter ? `/payments?filter=${filter}` : '/payments')
+                }
                 onGoToMembers={() => navigate('/members')}
               />
             }

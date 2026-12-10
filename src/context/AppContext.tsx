@@ -8,6 +8,7 @@ import type {
   MemberLoan,
   MonthlyPeriod,
   Organiser,
+  OrganiserApprovalStatus,
   OrganiserRole,
   OrganisationSettings,
   Payment,
@@ -22,6 +23,7 @@ import {
   getPreviousPeriod,
 } from '../utils/periods';
 import { normalizeMobileNumber } from '../utils/formatters';
+import { computeMemberLoanMonthStatus } from '../utils/loanCalculations';
 import { ToastContainer, type ToastItem } from '../components/ui/Toast';
 import { DEFAULT_REMINDER_TEMPLATE } from '../utils/whatsapp';
 
@@ -145,6 +147,15 @@ interface AppContextValue {
     notes?: string;
     client_request_id: string;
   }) => Promise<boolean>;
+  updateLoanPayment: (
+    loanPaymentId: string,
+    updates: {
+      amount: number;
+      payment_mode: PaymentMode;
+      payment_date: string;
+      notes?: string;
+    }
+  ) => Promise<boolean>;
   reverseLoanPayment: (loanPaymentId: string, reason: string) => Promise<boolean>;
   uploadBrandingImage: (file: File, kind: 'logo' | 'banner') => Promise<string | null>;
   addOrUpdateOrganiser: (input: {
@@ -155,6 +166,11 @@ interface AppContextValue {
     role: OrganiserRole;
     is_active: boolean;
   }) => Promise<boolean>;
+  reviewOrganiserRequest: (
+    organiserId: string,
+    decision: Extract<OrganiserApprovalStatus, 'approved' | 'rejected'>,
+    role?: OrganiserRole
+  ) => Promise<boolean>;
   setPeriodStatus: (periodId: string, status: 'open' | 'closed', notes?: string) => Promise<boolean>;
   wipeRecordsAndMembers: (input: {
     mode: 'full' | 'selective';
@@ -174,7 +190,7 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   id: 1,
   organisation_name: 'CHUNDAMANNA MAHALLU KSHEMANIDHI',
   subtitle: 'A Collective Initiative for the Well-being of Our Village.',
-  established_label: 'April 2026',
+  established_label: 'January 2026',
   logo_url: null,
   banner_url: null,
   default_minimum_contribution: 200,
@@ -268,7 +284,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (orgError) throw orgError;
 
-      if (!orgProfile) {
+      let resolvedOrganiser: Organiser | null = (orgProfile as Organiser | null) ?? null;
+
+      if (!resolvedOrganiser) {
         // Attempt lookup by email in case link happened after signup
         const email = activeSession.user.email ?? '';
         const { data: byEmail, error: byEmailError } = await supabase
@@ -277,13 +295,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .ilike('email', email)
           .maybeSingle();
         if (byEmailError) throw byEmailError;
-        setCurrentOrganiser((byEmail as Organiser | null) ?? null);
-        if (!byEmail) {
-          setDataLoading(false);
-          return;
-        }
-      } else {
-        setCurrentOrganiser(orgProfile as Organiser);
+        resolvedOrganiser = (byEmail as Organiser | null) ?? null;
+      }
+
+      setCurrentOrganiser(resolvedOrganiser);
+      if (!resolvedOrganiser || !resolvedOrganiser.is_active) {
+        setDataLoading(false);
+        return;
       }
 
       const fetchAllRows = async <T,>(
@@ -348,9 +366,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (remindersRes.error) throw remindersRes.error;
 
       if (settingsRes.data) {
+        const rawSettings = settingsRes.data as Partial<OrganisationSettings>;
         setSettings({
           ...DEFAULT_SETTINGS,
-          ...(settingsRes.data as Partial<OrganisationSettings>),
+          ...rawSettings,
+          established_label:
+            !rawSettings.established_label || rawSettings.established_label === 'April 2026'
+              ? 'January 2026'
+              : rawSettings.established_label,
         });
       }
       setMembers(allMembers);
@@ -691,7 +714,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast('success', `Updated ${updated.full_name}.`);
       return true;
     },
-    [canEdit, currentOrganiser, members, refreshAllData, showToast, writeActivityLog]
+    [
+      canEdit,
+      currentOrganiser,
+      loanPayments,
+      memberLoans,
+      members,
+      monthlyPeriods,
+      refreshAllData,
+      showToast,
+      writeActivityLog,
+    ]
   );
 
   const deleteMember = useCallback(
@@ -986,6 +1019,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       const oldPayment = payments.find((p) => p.id === paymentId);
+
+      if (isSuperAdmin) {
+        const { data: deletedRows, error: delError } = await supabase
+          .from('payments')
+          .delete()
+          .eq('id', paymentId)
+          .select('id');
+
+        if (!delError && deletedRows && deletedRows.length > 0) {
+          await writeActivityLog({
+            actor: currentOrganiser,
+            action: 'payment_removed',
+            entity_type: 'payment',
+            entity_id: paymentId,
+            summary: `Removed payment ₹${oldPayment?.amount ?? ''} (${reason.trim()})`,
+            old_data: oldPayment ? (oldPayment as unknown as Record<string, unknown>) : null,
+          });
+          await refreshAllData();
+          showToast('info', 'Payment removed.');
+          return true;
+        }
+      }
+
       const { data, error } = await supabase
         .from('payments')
         .update({
@@ -1015,10 +1071,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
 
       await refreshAllData();
-      showToast('info', 'Payment reversed. Original audit trail preserved.');
+      showToast('info', 'Payment undone and removed from member view.');
       return true;
     },
-    [canEdit, currentOrganiser, payments, refreshAllData, showToast, writeActivityLog]
+    [canEdit, currentOrganiser, isSuperAdmin, payments, refreshAllData, showToast, writeActivityLog]
   );
 
   const logReminderOpened = useCallback(
@@ -1145,6 +1201,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             mobile_number: input.mobile_number?.trim() || null,
             role: input.role,
             is_active: input.is_active,
+            approval_status: 'approved',
           })
           .eq('id', input.id);
 
@@ -1168,6 +1225,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             mobile_number: input.mobile_number?.trim() || null,
             role: input.role,
             is_active: input.is_active,
+            approval_status: 'approved',
           })
           .select('*')
           .single();
@@ -1192,6 +1250,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentOrganiser, isSuperAdmin, refreshAllData, showToast, writeActivityLog]
   );
 
+  const reviewOrganiserRequest = useCallback(
+    async (
+      organiserId: string,
+      decision: Extract<OrganiserApprovalStatus, 'approved' | 'rejected'>,
+      role?: OrganiserRole
+    ) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Only Super Admins or active Organisers can review sign-up requests.');
+        return false;
+      }
+
+      const target = organisers.find((o) => o.id === organiserId);
+      const assignedRole: OrganiserRole =
+        role === 'super_admin' && isSuperAdmin
+          ? 'super_admin'
+          : role === 'viewer'
+            ? 'viewer'
+            : 'organiser';
+
+      const payload =
+        decision === 'approved'
+          ? {
+              approval_status: 'approved',
+              is_active: true,
+              role: assignedRole,
+            }
+          : {
+              approval_status: 'rejected',
+              is_active: false,
+            };
+
+      const { error } = await supabase.from('organisers').update(payload).eq('id', organiserId);
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: decision === 'approved' ? 'organiser_approved' : 'organiser_rejected',
+        entity_type: 'organiser',
+        entity_id: organiserId,
+        summary: `${decision === 'approved' ? `Approved (${assignedRole})` : 'Rejected'} registration request for ${target?.full_name ?? target?.email ?? organiserId}`,
+      });
+
+      await refreshAllData();
+      showToast(
+        decision === 'approved' ? 'success' : 'info',
+        decision === 'approved'
+          ? `${target?.full_name ?? 'User'} approved as ${assignedRole.replace('_', ' ')}.`
+          : `Registration request rejected for ${target?.full_name ?? 'user'}.`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, isSuperAdmin, organisers, refreshAllData, showToast, writeActivityLog]
+  );
+
   const issueLoan = useCallback(
     async (input: {
       member_id: string;
@@ -1208,6 +1324,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!supabase || !canEdit || !currentOrganiser) {
         showToast('error', 'You do not have permission to issue loans.');
         return false;
+      }
+
+      const previousCompletedLoan = memberLoans
+        .filter((l) => l.member_id === input.member_id && l.status === 'completed')
+        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
+
+      if (previousCompletedLoan) {
+        const checkPeriod = monthlyPeriods.find(
+          (p) => p.year === input.disbursed_year && p.month === input.disbursed_month
+        );
+        const prevStatus = computeMemberLoanMonthStatus({
+          loan: previousCompletedLoan,
+          allLoanPayments: loanPayments,
+          monthlyPeriods,
+          selectedYear: input.disbursed_year,
+          selectedMonth: input.disbursed_month,
+          selectedPeriodId: checkPeriod?.id ?? null,
+        });
+        if (prevStatus.cooldownInfo?.isBlocked) {
+          showToast('error', prevStatus.cooldownInfo.reason);
+          return false;
+        }
       }
 
       const isAlreadyCompleted = input.prior_paid_amount >= input.loan_amount;
@@ -1251,7 +1389,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast('success', `Loan of ₹${saved.loan_amount} activated for ${member?.full_name ?? 'member'}.`);
       return true;
     },
-    [canEdit, currentOrganiser, members, refreshAllData, showToast, writeActivityLog]
+    [
+      canEdit,
+      currentOrganiser,
+      loanPayments,
+      memberLoans,
+      members,
+      monthlyPeriods,
+      refreshAllData,
+      showToast,
+      writeActivityLog,
+    ]
   );
 
   const recordLoanPayment = useCallback(
@@ -1357,6 +1505,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
 
       const existing = loanPayments.find((lp) => lp.id === loanPaymentId);
+
+      if (isSuperAdmin) {
+        const { data: deletedRows, error: delError } = await supabase
+          .from('loan_payments')
+          .delete()
+          .eq('id', loanPaymentId)
+          .select('id');
+
+        if (!delError && deletedRows && deletedRows.length > 0) {
+          if (existing) {
+            await supabase
+              .from('member_loans')
+              .update({ status: 'active' })
+              .eq('id', existing.loan_id)
+              .eq('status', 'completed');
+          }
+          await writeActivityLog({
+            actor: currentOrganiser,
+            action: 'loan_payment_removed',
+            entity_type: 'loan_payment',
+            entity_id: loanPaymentId,
+            summary: `Removed loan payment ₹${existing?.amount ?? ''} (${reason.trim()})`,
+            old_data: existing ? (existing as unknown as Record<string, unknown>) : null,
+          });
+          await refreshAllData();
+          showToast('info', 'Loan payment removed.');
+          return true;
+        }
+      }
+
       const { data, error } = await supabase
         .from('loan_payments')
         .update({
@@ -1394,10 +1572,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
 
       await refreshAllData();
-      showToast('info', 'Loan payment reversed.');
+      showToast('info', 'Loan payment undone and removed from member view.');
       return true;
     },
-    [canEdit, currentOrganiser, loanPayments, refreshAllData, showToast, writeActivityLog]
+    [canEdit, currentOrganiser, isSuperAdmin, loanPayments, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const updateLoanPayment = useCallback(
+    async (
+      loanPaymentId: string,
+      updates: {
+        amount: number;
+        payment_mode: PaymentMode;
+        payment_date: string;
+        notes?: string;
+      }
+    ) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to edit loan payments.');
+        return false;
+      }
+
+      const existing = loanPayments.find((lp) => lp.id === loanPaymentId);
+      const { data, error } = await supabase
+        .from('loan_payments')
+        .update({
+          amount: updates.amount,
+          payment_mode: updates.payment_mode,
+          payment_date: updates.payment_date,
+          notes: updates.notes?.trim() || null,
+        })
+        .eq('id', loanPaymentId)
+        .select('*')
+        .single();
+
+      if (error) {
+        showToast('error', error.message);
+        return false;
+      }
+
+      const updated = data as LoanPayment;
+      const loan = memberLoans.find((l) => l.id === updated.loan_id);
+      if (loan) {
+        const otherPaid = loanPayments
+          .filter((lp) => lp.loan_id === loan.id && lp.id !== updated.id && !lp.is_reversed)
+          .reduce((sum, lp) => sum + Number(lp.amount), 0);
+        const totalPaidAfter = Number(loan.prior_paid_amount) + otherPaid + Number(updated.amount);
+        const nextStatus = totalPaidAfter >= Number(loan.loan_amount) ? 'completed' : 'active';
+        if (loan.status !== nextStatus) {
+          await supabase.from('member_loans').update({ status: nextStatus }).eq('id', loan.id);
+        }
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_payment_updated',
+        entity_type: 'loan_payment',
+        entity_id: updated.id,
+        summary: `Edited loan installment #${updated.installment_number} to ₹${updated.amount} (${updated.payment_mode})`,
+        old_data: existing ? (existing as unknown as Record<string, unknown>) : null,
+        new_data: updated as unknown as Record<string, unknown>,
+      });
+
+      await refreshAllData();
+      showToast('success', 'Loan payment updated.');
+      return true;
+    },
+    [
+      canEdit,
+      currentOrganiser,
+      loanPayments,
+      memberLoans,
+      refreshAllData,
+      showToast,
+      writeActivityLog,
+    ]
   );
 
   const setPeriodStatus = useCallback(
@@ -1701,9 +1950,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateSettings,
     issueLoan,
     recordLoanPayment,
+    updateLoanPayment,
     reverseLoanPayment,
     uploadBrandingImage,
     addOrUpdateOrganiser,
+    reviewOrganiserRequest,
     setPeriodStatus,
     wipeRecordsAndMembers,
   };

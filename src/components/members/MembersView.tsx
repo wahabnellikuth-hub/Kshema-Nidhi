@@ -12,7 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { Member, MemberLoanMonthStatus, MemberMonthlyStatus } from '../../types/database';
+import type {
+  LoanPayment,
+  Member,
+  MemberLoanMonthStatus,
+  MemberMonthlyStatus,
+} from '../../types/database';
 import { computeMemberMonthlyStatuses } from '../../utils/calculations';
 import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import {
@@ -45,6 +50,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
     settings,
     loanManagementEnabled,
     canEdit,
+    showToast,
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -61,6 +67,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
   const [recordingLoanState, setRecordingLoanState] = useState<{
     member: Member;
     loanStatus: MemberLoanMonthStatus;
+    editingLoanPayment?: LoanPayment | null;
   } | null>(null);
 
   const minimumAmount = Number(
@@ -94,14 +101,8 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
   ]);
 
   const memberStatuses: MemberMonthlyStatus[] = useMemo(
-    () =>
-      computeMemberMonthlyStatuses(
-        members,
-        periodPayments,
-        minimumAmount,
-        loanManagementEnabled ? loanStatusMap : undefined
-      ),
-    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const loanMembersCount = useMemo(
@@ -347,7 +348,6 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
             ({
               member,
               verifiedTotal,
-              remainingBalance,
               classification,
               isPartial,
               payments: memberMonthTxs,
@@ -410,15 +410,32 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
                         <button
                           type="button"
                           onClick={() => setViewingLoanMember(member)}
-                          className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 inline-flex items-center gap-1 tabular-nums"
-                          title={`Loan pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} months`}
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 tabular-nums ${
+                            activeLoanStatus.isAdvanceCoveredInSelectedMonth ||
+                            activeLoanStatus.isLoanFullyPaid
+                              ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                          }`}
+                          title={
+                            activeLoanStatus.cooldownInfo?.isBlocked
+                              ? activeLoanStatus.cooldownInfo.reason
+                              : activeLoanStatus.advanceDeadlineLabel
+                                ? `Advance paid till ${activeLoanStatus.advanceDeadlineLabel}`
+                                : `Loan pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} months`
+                          }
                         >
-                          <Coins className="w-3 h-3 text-amber-700" />
+                          <Coins className="w-3 h-3 shrink-0" />
                           {activeLoanStatus.isLoanFullyPaid
-                            ? 'LOAN PAID'
-                            : loanManagementEnabled && activeLoanStatus.installmentNumberInSelectedMonth
-                              ? `M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months}`
-                              : `Loan ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months}`}
+                            ? activeLoanStatus.cooldownInfo?.isBlocked
+                              ? `LOAN PAID (${activeLoanStatus.cooldownInfo.monthsRemaining}m wait)`
+                              : 'LOAN PAID'
+                            : activeLoanStatus.isAdvanceCoveredInSelectedMonth &&
+                                activeLoanStatus.installmentNumberInSelectedMonth
+                              ? `M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months} Adv`
+                              : loanManagementEnabled &&
+                                  activeLoanStatus.installmentNumberInSelectedMonth
+                                ? `M${activeLoanStatus.installmentNumberInSelectedMonth}/${activeLoanStatus.loan.total_months}`
+                                : `Loan ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months}`}
                         </button>
                       )}
                       <span
@@ -448,21 +465,18 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
                       <span className="font-bold text-emerald-700 tabular-nums">
                         {formatINR(verifiedTotal)}
                       </span>
-                      {classification === 'pending' && (
-                        <>
-                          <span className="mx-1.5 text-slate-300">|</span>
-                          <span className="text-slate-500">Bal: </span>
-                          <span className="font-bold text-red-600 tabular-nums">
-                            {formatINR(remainingBalance)}
-                          </span>
-                        </>
-                      )}
                     </div>
                     {hasVisibleLoan && activeLoanStatus && (
                       <div className="text-[11px] text-amber-800 font-semibold tabular-nums">
                         {activeLoanStatus.isLoanFullyPaid
-                          ? `Loan Settled (${activeLoanStatus.loan.total_months}/${activeLoanStatus.loan.total_months})`
-                          : `Loan Pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} (${formatINR(activeLoanStatus.remainingLoanBalance)})`}
+                          ? activeLoanStatus.cooldownInfo?.isBlocked
+                            ? `Loan Settled • Next loan locked (${activeLoanStatus.cooldownInfo.monthsRemaining}m left till ${activeLoanStatus.cooldownInfo.eligibleFromLabel})`
+                            : `Loan Settled (${activeLoanStatus.loan.total_months}/${activeLoanStatus.loan.total_months})`
+                          : activeLoanStatus.isAdvanceCoveredInSelectedMonth
+                            ? `Advance Paid • No due (${activeLoanStatus.advanceDeadlineLabel ? `till ${activeLoanStatus.advanceDeadlineLabel}` : 'covered'})`
+                            : activeLoanStatus.advanceDeadlineLabel && activeLoanStatus.isMonthLoanPaid
+                              ? `Loan Paid • Advance till ${activeLoanStatus.advanceDeadlineLabel}`
+                              : `Loan Pending: ${activeLoanStatus.remainingMonths}/${activeLoanStatus.loan.total_months} (${formatINR(activeLoanStatus.remainingLoanBalance)})`}
                       </div>
                     )}
                   </div>
@@ -495,11 +509,28 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
                         {loanManagementEnabled &&
                           assignLoanMode &&
                           member.is_active &&
-                          (!loanStatus || loanStatus.isLoanFullyPaid) && (
+                          (!activeLoanStatus || activeLoanStatus.isLoanFullyPaid) && (
                             <button
                               type="button"
-                              onClick={() => setLoanModalMember(member)}
-                              className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center gap-1 shadow-xs"
+                              aria-disabled={Boolean(activeLoanStatus?.cooldownInfo?.isBlocked)}
+                              onClick={() => {
+                                if (activeLoanStatus?.cooldownInfo?.isBlocked) {
+                                  showToast('info', activeLoanStatus.cooldownInfo.reason);
+                                  setViewingLoanMember(member);
+                                  return;
+                                }
+                                setLoanModalMember(member);
+                              }}
+                              title={
+                                activeLoanStatus?.cooldownInfo?.isBlocked
+                                  ? activeLoanStatus.cooldownInfo.reason
+                                  : 'Assign new interest-free loan'
+                              }
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 shadow-xs ${
+                                activeLoanStatus?.cooldownInfo?.isBlocked
+                                  ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed'
+                                  : 'bg-amber-400 hover:bg-amber-500 text-slate-950'
+                              }`}
                             >
                               <Coins className="w-3.5 h-3.5" />
                               Loan
@@ -528,6 +559,9 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
         isOpen={Boolean(loanModalMember)}
         onClose={() => setLoanModalMember(null)}
         member={loanModalMember}
+        cooldownInfo={
+          loanModalMember ? loanStatusMap?.get(loanModalMember.id)?.cooldownInfo ?? null : null
+        }
       />
 
       <LoanDetailsModal
@@ -538,6 +572,13 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
         onRecordLoanInstallment={(targetMember, targetLoanStatus) =>
           setRecordingLoanState({ member: targetMember, loanStatus: targetLoanStatus })
         }
+        onEditLoanPayment={(targetMember, targetLoanStatus, targetLoanPayment) =>
+          setRecordingLoanState({
+            member: targetMember,
+            loanStatus: targetLoanStatus,
+            editingLoanPayment: targetLoanPayment,
+          })
+        }
       />
 
       <RecordLoanPaymentModal
@@ -545,6 +586,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
         onClose={() => setRecordingLoanState(null)}
         member={recordingLoanState?.member ?? null}
         loanStatus={recordingLoanState?.loanStatus ?? null}
+        editingLoanPayment={recordingLoanState?.editingLoanPayment ?? null}
       />
     </div>
   );

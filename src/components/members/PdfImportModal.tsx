@@ -18,10 +18,17 @@ export function PdfImportModal({ isOpen, onClose }: PdfImportModalProps) {
   const [fileName, setFileName] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
 
-  const existingMobiles = useMemo(
-    () => new Set(members.map((m) => normalizeMobileNumber(m.mobile_number))),
-    [members]
-  );
+  const membersByMobile = useMemo(() => {
+    const map = new Map<string, typeof members>();
+    for (const m of members) {
+      const mob = normalizeMobileNumber(m.mobile_number);
+      if (!mob) continue;
+      const list = map.get(mob);
+      if (list) list.push(m);
+      else map.set(mob, [m]);
+    }
+    return map;
+  }, [members]);
   const existingSerials = useMemo(
     () => new Set(members.map((m) => m.serial_number.trim().toLowerCase())),
     [members]
@@ -42,7 +49,8 @@ export function PdfImportModal({ isOpen, onClose }: PdfImportModalProps) {
       const mob = normalizeMobileNumber(r.mobile_number);
       const ser = r.serial_number.trim().toLowerCase();
       const dupMobileInPdf = (mobileCounts.get(mob) ?? 0) > 1;
-      const dupMobileInDb = existingMobiles.has(mob);
+      const matchingDbMembers = membersByMobile.get(mob) ?? [];
+      const dupMobileInDb = matchingDbMembers.length > 0;
       const dupSerialInPdf = (serialCounts.get(ser) ?? 0) > 1;
       const dupSerialInDb = existingSerials.has(ser);
       const invalidMobile = !isValidIndianMobile(mob);
@@ -51,6 +59,7 @@ export function PdfImportModal({ isOpen, onClose }: PdfImportModalProps) {
       return {
         dupMobileInPdf,
         dupMobileInDb,
+        matchingDbMembers,
         dupSerialInPdf,
         dupSerialInDb,
         invalidMobile,
@@ -58,7 +67,7 @@ export function PdfImportModal({ isOpen, onClose }: PdfImportModalProps) {
         hasBlockingIssue: dupSerialInPdf || dupSerialInDb || invalidMobile || missingFields,
       };
     });
-  }, [existingMobiles, existingSerials, rows]);
+  }, [existingSerials, membersByMobile, rows]);
 
   const blockingCount = duplicateCheck.filter((c) => c.hasBlockingIssue).length;
   const duplicateMobileCount = duplicateCheck.filter(
@@ -271,7 +280,10 @@ export function PdfImportModal({ isOpen, onClose }: PdfImportModalProps) {
                           )}
                           {(check?.dupMobileInDb || check?.dupMobileInPdf) && (
                             <span className="inline-block mr-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
-                              Duplicate Mobile
+                              Shared Mobile
+                              {check.matchingDbMembers.length > 0
+                                ? ` (${check.matchingDbMembers.map((m) => `#${m.serial_number} ${m.full_name}`).join(', ')})`
+                                : ''}
                             </span>
                           )}
                           {!check?.hasBlockingIssue &&

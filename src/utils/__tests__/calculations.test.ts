@@ -174,12 +174,12 @@ describe('Kshemanidhi payment calculations and business rules', () => {
     expect(report.transactions).toHaveLength(3);
   });
 
-  it('enforces April 2026 start period and formatting helpers', () => {
-    expect(isPeriodAtOrAfterStart(2026, 3)).toBe(false);
-    expect(isPeriodAtOrAfterStart(2026, 4)).toBe(true);
-    expect(getPreviousPeriod(2026, 4)).toBeNull();
-    expect(getPreviousPeriod(2026, 5)).toEqual({ year: 2026, month: 4 });
-    expect(listPeriodsFromStart(2026, 6)).toHaveLength(3);
+  it('enforces January 2026 start period and formatting helpers', () => {
+    expect(isPeriodAtOrAfterStart(2025, 12)).toBe(false);
+    expect(isPeriodAtOrAfterStart(2026, 1)).toBe(true);
+    expect(getPreviousPeriod(2026, 1)).toBeNull();
+    expect(getPreviousPeriod(2026, 2)).toEqual({ year: 2026, month: 1 });
+    expect(listPeriodsFromStart(2026, 3)).toHaveLength(3);
 
     expect(normalizeMobileNumber('+91 98765-43210')).toBe('9876543210');
     expect(formatINR(1200)).toBe('₹1,200');

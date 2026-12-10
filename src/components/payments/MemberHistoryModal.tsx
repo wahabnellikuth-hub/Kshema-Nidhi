@@ -39,7 +39,7 @@ export function MemberHistoryModal({
   const memberPayments = useMemo(() => {
     if (!member) return [];
     return payments
-      .filter((p) => p.member_id === member.id)
+      .filter((p) => p.member_id === member.id && !p.is_reversed)
       .sort((a, b) => new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime());
   }, [member, payments]);
 

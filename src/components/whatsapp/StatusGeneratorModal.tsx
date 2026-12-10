@@ -91,14 +91,8 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
   ]);
 
   const memberStatuses = useMemo(
-    () =>
-      computeMemberMonthlyStatuses(
-        members,
-        periodPayments,
-        minimumAmount,
-        loanManagementEnabled ? loanStatusMap : undefined
-      ),
-    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments]
+    () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
+    [loanStatusMap, members, minimumAmount, periodPayments]
   );
 
   const summary = useMemo(
@@ -110,9 +104,9 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
           period_key: selectedPeriodKey,
           minimum_amount: minimumAmount,
         },
-        loanManagementEnabled ? loanStatusMap : undefined
+        loanStatusMap
       ),
-    [loanManagementEnabled, loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
+    [loanStatusMap, members, minimumAmount, periodPayments, selectedPeriodKey]
   );
 
   const monthlyLoanSummary = useMemo(() => {

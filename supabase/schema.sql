@@ -1,7 +1,7 @@
 -- ============================================================================
 -- CHUNDAMANNA MAHALLU KSHEMANIDHI MANAGEMENT SYSTEM
 -- Supabase PostgreSQL Schema, Triggers, Indexes & Row Level Security
--- Established: April 2026
+-- Established: January 2026
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
@@ -22,9 +22,13 @@ create table if not exists public.organisers (
   mobile_number text,
   role text not null default 'organiser' check (role in ('super_admin', 'organiser', 'viewer')),
   is_active boolean not null default true,
+  approval_status text not null default 'approved' check (approval_status in ('pending', 'approved', 'rejected')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.organisers
+  add column if not exists approval_status text not null default 'approved';
 
 create index if not exists idx_organisers_auth_user_id on public.organisers(auth_user_id);
 create index if not exists idx_organisers_email on public.organisers(lower(email));
@@ -51,7 +55,7 @@ create index if not exists idx_members_is_active on public.members(is_active);
 create index if not exists idx_members_full_name on public.members(full_name);
 
 -- ----------------------------------------------------------------------------
--- 3. MONTHLY PERIODS (Starts April 2026)
+-- 3. MONTHLY PERIODS (Starts January 2026)
 -- ----------------------------------------------------------------------------
 create table if not exists public.monthly_periods (
   id uuid primary key default gen_random_uuid(),
@@ -64,8 +68,15 @@ create table if not exists public.monthly_periods (
   closed_by uuid references public.organisers(id) on delete set null,
   notes text,
   created_at timestamptz not null default now(),
-  constraint chk_kshemanidhi_start_april_2026 check (year > 2026 or (year = 2026 and month >= 4))
+  constraint chk_kshemanidhi_start_jan_2026 check (year > 2026 or (year = 2026 and month >= 1))
 );
+
+alter table public.monthly_periods
+  drop constraint if exists chk_kshemanidhi_start_april_2026;
+alter table public.monthly_periods
+  drop constraint if exists chk_kshemanidhi_start_jan_2026;
+alter table public.monthly_periods
+  add constraint chk_kshemanidhi_start_jan_2026 check (year > 2026 or (year = 2026 and month >= 1));
 
 create index if not exists idx_monthly_periods_year_month on public.monthly_periods(year, month);
 
@@ -142,7 +153,7 @@ create table if not exists public.organisation_settings (
   id integer primary key default 1 check (id = 1),
   organisation_name text not null default 'CHUNDAMANNA MAHALLU KSHEMANIDHI',
   subtitle text not null default 'A Collective Initiative for the Well-being of Our Village.',
-  established_label text not null default 'April 2026',
+  established_label text not null default 'January 2026',
   logo_url text,
   banner_url text,
   default_minimum_contribution numeric(10, 2) not null default 200.00 check (default_minimum_contribution > 0),
@@ -156,12 +167,19 @@ create table if not exists public.organisation_settings (
 alter table public.organisation_settings
   add column if not exists loan_management_enabled boolean not null default false;
 
+alter table public.organisation_settings
+  alter column established_label set default 'January 2026';
+
+update public.organisation_settings
+  set established_label = 'January 2026'
+  where id = 1 and established_label = 'April 2026';
+
 insert into public.organisation_settings (id)
 values (1)
 on conflict (id) do nothing;
 
 insert into public.monthly_periods (year, month, period_key, minimum_amount, status)
-values (2026, 4, '2026-04', 200.00, 'open')
+values (2026, 1, '2026-01', 200.00, 'open')
 on conflict (period_key) do nothing;
 
 -- ----------------------------------------------------------------------------
@@ -245,7 +263,8 @@ grant execute on function private.current_organiser_role() to authenticated;
 grant execute on function private.is_active_organiser() to authenticated;
 
 -- Automatically link auth.users to pre-invited organisers row on sign-up,
--- or promote the very first registered user to super_admin if organisers table is empty.
+-- promote the very first registered user to super_admin if organisers table is empty,
+-- or record self-registered users as pending approval (is_active = false, approval_status = 'pending').
 create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
@@ -256,21 +275,36 @@ declare
   existing_count integer;
 begin
   update public.organisers
-  set auth_user_id = new.id
+  set auth_user_id = new.id,
+      approval_status = 'approved'
   where lower(email) = lower(new.email)
     and auth_user_id is null;
 
   if not found then
     select count(*) into existing_count from public.organisers;
     if existing_count = 0 then
-      insert into public.organisers (auth_user_id, full_name, email, role, is_active)
+      insert into public.organisers (auth_user_id, full_name, email, role, is_active, approval_status)
       values (
         new.id,
         coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
-        new.email,
+        lower(new.email),
         'super_admin',
-        true
+        true,
+        'approved'
       );
+    else
+      insert into public.organisers (auth_user_id, full_name, email, role, is_active, approval_status)
+      values (
+        new.id,
+        coalesce(nullif(trim(new.raw_user_meta_data->>'full_name'), ''), split_part(new.email, '@', 1)),
+        lower(new.email),
+        'organiser',
+        false,
+        'pending'
+      )
+      on conflict (email) do update
+        set auth_user_id = excluded.auth_user_id
+        where public.organisers.auth_user_id is null;
     end if;
   end if;
 
@@ -333,6 +367,20 @@ create policy "Super admins manage organisers"
   to authenticated
   using (private.current_organiser_role() = 'super_admin')
   with check (private.current_organiser_role() = 'super_admin');
+
+drop policy if exists "Organisers can review pending registrations" on public.organisers;
+create policy "Organisers can review pending registrations"
+  on public.organisers for update
+  to authenticated
+  using (
+    private.current_organiser_role() = 'organiser'
+    and approval_status = 'pending'
+  )
+  with check (
+    private.current_organiser_role() = 'organiser'
+    and role in ('organiser', 'viewer')
+    and approval_status in ('approved', 'rejected')
+  );
 
 -- MEMBERS
 drop policy if exists "Active team can view members" on public.members;
