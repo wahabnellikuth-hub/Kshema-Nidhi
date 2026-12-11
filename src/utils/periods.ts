@@ -1,3 +1,5 @@
+import type { MonthlyPeriod, Payment } from '../types/database';
+
 export const INITIATIVE_START_YEAR = 2026;
 export const INITIATIVE_START_MONTH = 1; // January 2026
 
@@ -84,4 +86,81 @@ export function listPeriodsFromStart(endYear: number, endMonth: number): Array<{
     m = next.month;
   }
   return result;
+}
+
+export interface AdvanceTargetPeriod {
+  year: number;
+  month: number;
+  key: string;
+  label: string;
+  isClosed: boolean;
+  alreadyPaid: number;
+}
+
+export function computeAdvanceTargetPeriods(params: {
+  startYear: number;
+  startMonth: number;
+  count: number;
+  skipAlreadyPaid: boolean;
+  memberId: string;
+  monthlyPeriods: MonthlyPeriod[];
+  payments: Payment[];
+  defaultMinimumContribution: number;
+}): AdvanceTargetPeriod[] {
+  const {
+    startYear,
+    startMonth,
+    count,
+    skipAlreadyPaid,
+    memberId,
+    monthlyPeriods,
+    payments,
+    defaultMinimumContribution,
+  } = params;
+
+  const safeCount = Math.max(0, Math.min(24, Math.floor(count)));
+  if (safeCount === 0) return [];
+
+  const periodByKey = new Map(monthlyPeriods.map((p) => [p.period_key, p]));
+  const paidByPeriodId = new Map<string, number>();
+  for (const p of payments) {
+    if (
+      p.member_id === memberId &&
+      !p.is_reversed &&
+      p.verification_status === 'verified'
+    ) {
+      paidByPeriodId.set(
+        p.monthly_period_id,
+        (paidByPeriodId.get(p.monthly_period_id) ?? 0) + Number(p.amount)
+      );
+    }
+  }
+
+  const targets: AdvanceTargetPeriod[] = [];
+  let cursor = getNextPeriod(startYear, startMonth);
+  let safety = 0;
+  while (targets.length < safeCount && safety < 48) {
+    safety += 1;
+    const key = getPeriodKey(cursor.year, cursor.month);
+    const dbPeriod = periodByKey.get(key);
+    const minRequired = Number(
+      dbPeriod?.minimum_amount ?? defaultMinimumContribution ?? 200
+    );
+    const alreadyPaid = dbPeriod ? (paidByPeriodId.get(dbPeriod.id) ?? 0) : 0;
+    const isAlreadyCovered = alreadyPaid >= minRequired;
+
+    if (!skipAlreadyPaid || !isAlreadyCovered) {
+      targets.push({
+        year: cursor.year,
+        month: cursor.month,
+        key,
+        label: getMonthLabel(cursor.year, cursor.month),
+        isClosed: dbPeriod?.status === 'closed',
+        alreadyPaid,
+      });
+    }
+    cursor = getNextPeriod(cursor.year, cursor.month);
+  }
+
+  return targets;
 }

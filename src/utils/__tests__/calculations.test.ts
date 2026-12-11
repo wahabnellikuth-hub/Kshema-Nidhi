@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { Member, Payment } from '../../types/database';
+import type { Member, MonthlyPeriod, Payment } from '../../types/database';
 import {
   computeDailyReport,
   computeMemberMonthlyStatuses,
   computeMonthlySummary,
 } from '../calculations';
-import { getPreviousPeriod, isPeriodAtOrAfterStart, listPeriodsFromStart } from '../periods';
+import {
+  computeAdvanceTargetPeriods,
+  getPreviousPeriod,
+  isPeriodAtOrAfterStart,
+  listPeriodsFromStart,
+} from '../periods';
 import { compareSerialNumbers, formatINR, normalizeMobileNumber } from '../formatters';
 
 function makeMember(overrides: Partial<Member> & { id: string; serial_number: string }): Member {
@@ -184,5 +189,66 @@ describe('Kshemanidhi payment calculations and business rules', () => {
     expect(normalizeMobileNumber('+91 98765-43210')).toBe('9876543210');
     expect(formatINR(1200)).toBe('₹1,200');
     expect(['10', '2', '1'].sort(compareSerialNumbers)).toEqual(['1', '2', '10']);
+  });
+
+  it('computes upcoming advance payment months and skips already-paid future months when requested', () => {
+    const monthlyPeriods: MonthlyPeriod[] = [
+      {
+        id: 'p-2026-12',
+        year: 2026,
+        month: 12,
+        period_key: '2026-12',
+        minimum_amount: 200,
+        status: 'open',
+        closed_at: null,
+        closed_by: null,
+        notes: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'p-2027-01',
+        year: 2027,
+        month: 1,
+        period_key: '2027-01',
+        minimum_amount: 200,
+        status: 'open',
+        closed_at: null,
+        closed_by: null,
+        notes: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+    ];
+    const payments = [
+      makePayment({
+        id: 'pay-jan',
+        member_id: 'm1',
+        monthly_period_id: 'p-2027-01',
+        amount: 200,
+      }),
+    ];
+
+    const skippedTargets = computeAdvanceTargetPeriods({
+      startYear: 2026,
+      startMonth: 12,
+      count: 2,
+      skipAlreadyPaid: true,
+      memberId: 'm1',
+      monthlyPeriods,
+      payments,
+      defaultMinimumContribution: 200,
+    });
+    expect(skippedTargets.map((t) => t.key)).toEqual(['2027-02', '2027-03']);
+
+    const consecutiveTargets = computeAdvanceTargetPeriods({
+      startYear: 2026,
+      startMonth: 12,
+      count: 2,
+      skipAlreadyPaid: false,
+      memberId: 'm1',
+      monthlyPeriods,
+      payments,
+      defaultMinimumContribution: 200,
+    });
+    expect(consecutiveTargets.map((t) => t.key)).toEqual(['2027-01', '2027-02']);
   });
 });

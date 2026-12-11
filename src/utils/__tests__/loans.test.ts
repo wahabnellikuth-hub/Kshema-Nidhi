@@ -429,4 +429,83 @@ describe('Interest-free community loan calculations', () => {
     expect(aprUnlocked.cooldownInfo?.isBlocked).toBe(false);
     expect(aprUnlocked.cooldownInfo?.monthsRemaining).toBe(0);
   });
+
+  it('supports configurable tenure eligibility, repayment months, and cooldown waiting periods', () => {
+    const member = baseMember({
+      id: 'm10',
+      serial_number: '10',
+      registration_date: '2026-07-01',
+    });
+    const ref = new Date('2026-12-10T10:00:00Z'); // 5 months tenure
+    expect(isMemberEligibleForLoan(member, ref, 4)).toBe(true);
+    expect(isMemberEligibleForLoan(member, ref, 6)).toBe(false);
+
+    const loan12: MemberLoan = {
+      id: 'loan-12m',
+      member_id: 'm10',
+      loan_amount: 12000,
+      total_months: 12,
+      monthly_installment: 1000,
+      disbursed_year: 2026,
+      disbursed_month: 11,
+      disbursed_date: '2026-11-15T10:00:00Z',
+      prior_paid_months: 0,
+      prior_paid_amount: 0,
+      status: 'completed',
+      notes: null,
+      recorded_by: 'org-1',
+      recorded_by_name: 'Wahab',
+      created_at: '2026-11-15T10:00:00Z',
+      updated_at: '2026-11-15T10:00:00Z',
+    };
+
+    const fullPay: LoanPayment = {
+      id: 'lp-12',
+      loan_id: 'loan-12m',
+      member_id: 'm10',
+      monthly_period_id: 'p-2026-12',
+      installment_number: 1,
+      amount: 12000,
+      payment_mode: 'UPI',
+      payment_date: '2026-12-10T10:00:00Z',
+      recorded_by: 'org-1',
+      recorded_by_name: 'Wahab',
+      notes: null,
+      client_request_id: null,
+      is_reversed: false,
+      reversed_by: null,
+      reversed_at: null,
+      reversal_reason: null,
+      created_at: '2026-12-10T10:00:00Z',
+      updated_at: '2026-12-10T10:00:00Z',
+    };
+
+    const status = computeMemberLoanMonthStatus({
+      loan: loan12,
+      allLoanPayments: [fullPay],
+      monthlyPeriods: [
+        {
+          id: 'p-2026-12',
+          year: 2026,
+          month: 12,
+          period_key: '2026-12',
+          minimum_amount: 200,
+          status: 'open',
+          closed_at: null,
+          closed_by: null,
+          notes: null,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+      ],
+      selectedYear: 2026,
+      selectedMonth: 12,
+      selectedPeriodId: 'p-2026-12',
+      cooldownMonths: 5,
+    });
+    expect(status.schedule).toHaveLength(12);
+    expect(status.isLoanFullyPaid).toBe(true);
+    expect(status.cooldownInfo?.isBlocked).toBe(true);
+    expect(status.cooldownInfo?.monthsRemaining).toBe(5);
+    expect(status.cooldownInfo?.eligibleFromLabel).toBe('June 2027');
+  });
 });

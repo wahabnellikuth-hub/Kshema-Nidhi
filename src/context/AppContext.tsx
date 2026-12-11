@@ -18,9 +18,11 @@ import type {
 } from '../types/database';
 import {
   getDefaultSelectedPeriod,
+  getMonthLabel,
   getNextPeriod,
   getPeriodKey,
   getPreviousPeriod,
+  listPeriodsFromStart,
 } from '../utils/periods';
 import { normalizeMobileNumber } from '../utils/formatters';
 import { computeMemberLoanMonthStatus } from '../utils/loanCalculations';
@@ -91,6 +93,21 @@ interface AppContextValue {
     notes?: string;
     client_request_id: string;
   }) => Promise<boolean>;
+  recordAdvancePayments: (input: {
+    member_id: string;
+    entries: Array<{
+      year: number;
+      month: number;
+      amount: number;
+      is_advance: boolean;
+    }>;
+    source_label: string;
+    payment_mode: PaymentMode;
+    payment_date: string;
+    verification_status: VerificationStatus;
+    notes?: string;
+    client_request_id: string;
+  }) => Promise<boolean>;
   verifyPayment: (
     paymentId: string,
     status: 'verified' | 'rejected',
@@ -117,6 +134,10 @@ interface AppContextValue {
         | 'default_minimum_contribution'
         | 'payment_deadline_text'
         | 'loan_management_enabled'
+        | 'default_loan_amount'
+        | 'default_loan_months'
+        | 'loan_eligibility_months'
+        | 'loan_cooldown_months'
         | 'reminder_template'
         | 'logo_url'
         | 'banner_url'
@@ -196,6 +217,10 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   default_minimum_contribution: 200,
   payment_deadline_text: '1st–10th',
   loan_management_enabled: false,
+  default_loan_amount: 10000,
+  default_loan_months: 10,
+  loan_eligibility_months: 4,
+  loan_cooldown_months: 3,
   reminder_template: DEFAULT_REMINDER_TEMPLATE,
   updated_at: new Date().toISOString(),
   updated_by: null,
@@ -905,6 +930,120 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [canEdit, currentOrganiser, ensurePeriodExists, members, refreshAllData, showToast, writeActivityLog]
   );
 
+  const recordAdvancePayments = useCallback(
+    async (input: {
+      member_id: string;
+      entries: Array<{
+        year: number;
+        month: number;
+        amount: number;
+        is_advance: boolean;
+      }>;
+      source_label: string;
+      payment_mode: PaymentMode;
+      payment_date: string;
+      verification_status: VerificationStatus;
+      notes?: string;
+      client_request_id: string;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to record payments.');
+        return false;
+      }
+      if (input.entries.length === 0) {
+        showToast('error', 'Select at least one month to record payment.');
+        return false;
+      }
+
+      const resolvedPeriods: Array<{
+        entry: (typeof input.entries)[number];
+        period: MonthlyPeriod;
+      }> = [];
+      for (const entry of input.entries) {
+        const period = await ensurePeriodExists(entry.year, entry.month);
+        if (!period) return false;
+        if (period.status === 'closed') {
+          showToast(
+            'error',
+            `${getMonthLabel(entry.year, entry.month)} is closed. No new payments can be recorded.`
+          );
+          return false;
+        }
+        resolvedPeriods.push({ entry, period });
+      }
+
+      const isVerified = input.verification_status === 'verified';
+      const verifiedAt = isVerified ? new Date().toISOString() : null;
+      const baseNote = input.notes?.trim() || '';
+
+      const payload = resolvedPeriods.map(({ entry, period }, index) => {
+        const entryNote = entry.is_advance
+          ? baseNote
+            ? `${baseNote} • Advance (${input.source_label})`
+            : `Advance paid (${input.source_label})`
+          : baseNote || null;
+
+        return {
+          member_id: input.member_id,
+          monthly_period_id: period.id,
+          amount: entry.amount,
+          payment_mode: input.payment_mode,
+          payment_date: input.payment_date,
+          verification_status: input.verification_status,
+          recorded_by: currentOrganiser.id,
+          recorded_by_name: currentOrganiser.full_name,
+          verified_by: isVerified ? currentOrganiser.id : null,
+          verified_at: verifiedAt,
+          notes: entryNote,
+          client_request_id: `${input.client_request_id}-${index}`,
+        };
+      });
+
+      const { data, error } = await supabase.from('payments').insert(payload).select('*');
+
+      if (error) {
+        if (error.message.includes('client_request_id')) {
+          showToast('info', 'Duplicate submission prevented — this advance payment was already saved.');
+          return true;
+        }
+        showToast('error', error.message);
+        return false;
+      }
+
+      const savedRows = (data ?? []) as Payment[];
+      const member = members.find((m) => m.id === input.member_id);
+      const totalAmount = savedRows.reduce((sum, p) => sum + Number(p.amount), 0);
+      const monthLabels = resolvedPeriods.map(({ entry }) =>
+        getMonthLabel(entry.year, entry.month)
+      );
+      const advanceCount = resolvedPeriods.filter((r) => r.entry.is_advance).length;
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'payment_added',
+        entity_type: 'payment',
+        entity_id: savedRows[0]?.id ?? null,
+        summary: `Recorded ₹${totalAmount} (${input.payment_mode}) across ${savedRows.length} month(s) [${monthLabels.join(', ')}] for ${member?.full_name ?? 'Member'}`,
+        new_data: {
+          totalAmount,
+          months: monthLabels,
+          advanceCount,
+          paymentIds: savedRows.map((r) => r.id),
+        },
+      });
+
+      await refreshAllData();
+      showToast(
+        'success',
+        advanceCount > 0
+          ? `Saved ₹${totalAmount} across ${savedRows.length} month(s) (${advanceCount} advance marked paid).`
+          : `Payment of ₹${totalAmount} verified & saved.`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, ensurePeriodExists, members, refreshAllData, showToast, writeActivityLog]
+  );
+
   const verifyPayment = useCallback(
     async (paymentId: string, status: 'verified' | 'rejected', notes?: string) => {
       if (!supabase || !canEdit || !currentOrganiser) {
@@ -1103,6 +1242,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'default_minimum_contribution'
           | 'payment_deadline_text'
           | 'loan_management_enabled'
+          | 'default_loan_amount'
+          | 'default_loan_months'
+          | 'loan_eligibility_months'
+          | 'loan_cooldown_months'
           | 'reminder_template'
           | 'logo_url'
           | 'banner_url'
@@ -1114,37 +1257,143 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
-      const { data, error } = await supabase
+      const oldMin = Number(settings.default_minimum_contribution || 200);
+      const nextMin =
+        updates.default_minimum_contribution !== undefined
+          ? Number(updates.default_minimum_contribution)
+          : oldMin;
+      const minChanged =
+        updates.default_minimum_contribution !== undefined &&
+        Number.isFinite(nextMin) &&
+        nextMin > 0 &&
+        Math.abs(nextMin - oldMin) > 0.001;
+
+      if (minChanged) {
+        const todayPeriod = getDefaultSelectedPeriod(new Date());
+        const todayKey = getPeriodKey(todayPeriod.year, todayPeriod.month);
+        const existingKeys = new Set(monthlyPeriods.map((p) => p.period_key));
+
+        // Preserve all past months without DB rows at the previous minimum so historical dues never change
+        const missingPastRows = listPeriodsFromStart(todayPeriod.year, todayPeriod.month)
+          .filter((entry) => entry.key < todayKey && !existingKeys.has(entry.key))
+          .map((entry) => ({
+            year: entry.year,
+            month: entry.month,
+            period_key: entry.key,
+            minimum_amount: oldMin,
+            status: 'open' as const,
+          }));
+
+        if (missingPastRows.length > 0) {
+          await supabase
+            .from('monthly_periods')
+            .upsert(missingPastRows, { onConflict: 'period_key', ignoreDuplicates: true });
+        }
+
+        // Apply the new minimum from the current month forward (open periods only)
+        if (!existingKeys.has(todayKey)) {
+          await supabase.from('monthly_periods').upsert(
+            {
+              year: todayPeriod.year,
+              month: todayPeriod.month,
+              period_key: todayKey,
+              minimum_amount: nextMin,
+              status: 'open',
+            },
+            { onConflict: 'period_key', ignoreDuplicates: true }
+          );
+        }
+
+        await supabase
+          .from('monthly_periods')
+          .update({ minimum_amount: nextMin })
+          .gte('period_key', todayKey)
+          .eq('status', 'open');
+      }
+
+      const nowIso = new Date().toISOString();
+      let { data, error } = await supabase
         .from('organisation_settings')
         .update({
           ...updates,
           updated_by: currentOrganiser.id,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         })
         .eq('id', 1)
         .select('*')
         .single();
+
+      let usedLegacyColumnsOnly = false;
+      if (
+        error &&
+        (error.message.includes('default_loan_amount') ||
+          error.message.includes('default_loan_months') ||
+          error.message.includes('loan_eligibility_months') ||
+          error.message.includes('loan_cooldown_months') ||
+          error.code === 'PGRST204')
+      ) {
+        const {
+          default_loan_amount: _a,
+          default_loan_months: _b,
+          loan_eligibility_months: _c,
+          loan_cooldown_months: _d,
+          ...legacyUpdates
+        } = updates;
+        if (Object.keys(legacyUpdates).length > 0) {
+          const retry = await supabase
+            .from('organisation_settings')
+            .update({
+              ...legacyUpdates,
+              updated_by: currentOrganiser.id,
+              updated_at: nowIso,
+            })
+            .eq('id', 1)
+            .select('*')
+            .single();
+          data = retry.data;
+          error = retry.error;
+          usedLegacyColumnsOnly = !retry.error;
+        }
+      }
 
       if (error) {
         showToast('error', error.message);
         return false;
       }
 
+      const mergedSettings: OrganisationSettings = {
+        ...DEFAULT_SETTINGS,
+        ...(data as Partial<OrganisationSettings>),
+        ...(usedLegacyColumnsOnly ? updates : {}),
+      };
+
       await writeActivityLog({
         actor: currentOrganiser,
         action: 'settings_updated',
         entity_type: 'settings',
         entity_id: '1',
-        summary: 'Updated organisation settings',
+        summary: minChanged
+          ? `Updated committee rules (min ₹${oldMin} → ₹${nextMin} effective from current month forward)`
+          : 'Updated organisation settings & committee rules',
         old_data: settings as unknown as Record<string, unknown>,
-        new_data: data as unknown as Record<string, unknown>,
+        new_data: mergedSettings as unknown as Record<string, unknown>,
       });
 
-      setSettings(data as OrganisationSettings);
-      showToast('success', 'Organisation settings saved.');
+      setSettings(mergedSettings);
+      if (minChanged) {
+        await refreshAllData();
+      }
+      if (usedLegacyColumnsOnly) {
+        showToast(
+          'info',
+          'Basic settings saved. Run updated supabase/schema.sql in SQL Editor to persist loan rule defaults in database.'
+        );
+      } else {
+        showToast('success', 'Organisation settings & committee rules saved.');
+      }
       return true;
     },
-    [currentOrganiser, isSuperAdmin, settings, showToast, writeActivityLog]
+    [currentOrganiser, isSuperAdmin, monthlyPeriods, refreshAllData, settings, showToast, writeActivityLog]
   );
 
   const uploadBrandingImage = useCallback(
@@ -1943,6 +2192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deleteMember,
     bulkImportMembers,
     recordPayment,
+    recordAdvancePayments,
     verifyPayment,
     updatePayment,
     reversePayment,

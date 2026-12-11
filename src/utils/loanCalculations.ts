@@ -31,9 +31,13 @@ export function getMemberTenureMonths(
 
 export function isMemberEligibleForLoan(
   member: Member,
-  refDate: Date = new Date()
+  refDate: Date = new Date(),
+  minTenureMonths: number = 4
 ): boolean {
-  return member.is_active && getMemberTenureMonths(member.registration_date, refDate) >= 4;
+  return (
+    member.is_active &&
+    getMemberTenureMonths(member.registration_date, refDate) >= Math.max(0, minTenureMonths)
+  );
 }
 
 export function getFirstInstallmentPeriod(
@@ -63,6 +67,7 @@ export function computeMemberLoanMonthStatus(params: {
   selectedYear: number;
   selectedMonth: number;
   selectedPeriodId: string | null;
+  cooldownMonths?: number;
 }): MemberLoanMonthStatus {
   const {
     loan,
@@ -71,6 +76,7 @@ export function computeMemberLoanMonthStatus(params: {
     selectedYear,
     selectedMonth,
     selectedPeriodId,
+    cooldownMonths = 3,
   } = params;
 
   const periodById = new Map(monthlyPeriods.map((p) => [p.id, p]));
@@ -281,9 +287,10 @@ export function computeMemberLoanMonthStatus(params: {
       ? `${firstUnpaidSlot.label} (M${firstUnpaidSlot.installmentNumber})`
       : null;
 
-  // Compute 3-month cooldown after loan completion
+  // Compute configurable cooldown waiting period after loan completion
+  const safeCooldown = Math.max(0, Math.floor(cooldownMonths));
   let cooldownInfo: NextLoanCooldownInfo | null = null;
-  if (isLoanFullyPaid && loan.status !== 'cancelled') {
+  if (isLoanFullyPaid && loan.status !== 'cancelled' && safeCooldown > 0) {
     let completedYear = loan.disbursed_year;
     let completedMonth = loan.disbursed_month;
     if (activePaymentsDesc.length > 0) {
@@ -300,14 +307,15 @@ export function computeMemberLoanMonthStatus(params: {
       completedMonth = c.month;
     }
 
+    const requiredDiff = safeCooldown + 1;
     let eligible = { year: completedYear, month: completedMonth };
-    for (let k = 0; k < 4; k += 1) {
+    for (let k = 0; k < requiredDiff; k += 1) {
       eligible = getNextPeriod(eligible.year, eligible.month);
     }
 
     const monthsDiff = (selectedYear - completedYear) * 12 + (selectedMonth - completedMonth);
-    const isBlocked = monthsDiff < 4;
-    const monthsRemaining = monthsDiff <= 0 ? 3 : Math.max(0, 4 - monthsDiff);
+    const isBlocked = monthsDiff < requiredDiff;
+    const monthsRemaining = monthsDiff <= 0 ? safeCooldown : Math.max(0, requiredDiff - monthsDiff);
     const completedMonthLabel = getMonthLabel(completedYear, completedMonth);
     const eligibleFromLabel = getMonthLabel(eligible.year, eligible.month);
 
@@ -317,8 +325,8 @@ export function computeMemberLoanMonthStatus(params: {
       eligibleFromLabel,
       monthsRemaining,
       reason: isBlocked
-        ? `Previous loan completed in ${completedMonthLabel}. Member must complete 3 waiting months (${monthsRemaining} month${monthsRemaining === 1 ? '' : 's'} remaining; eligible from ${eligibleFromLabel}).`
-        : `3-month waiting period completed (eligible since ${eligibleFromLabel}).`,
+        ? `Previous loan completed in ${completedMonthLabel}. Member must complete ${safeCooldown} waiting month${safeCooldown === 1 ? '' : 's'} (${monthsRemaining} month${monthsRemaining === 1 ? '' : 's'} remaining; eligible from ${eligibleFromLabel}).`
+        : `${safeCooldown}-month waiting period completed (eligible since ${eligibleFromLabel}).`,
     };
   }
 
@@ -353,6 +361,7 @@ export function buildMemberLoanStatusMap(params: {
   selectedYear: number;
   selectedMonth: number;
   selectedPeriodId: string | null;
+  cooldownMonths?: number;
 }): Map<string, MemberLoanMonthStatus> {
   const {
     members,
@@ -362,6 +371,7 @@ export function buildMemberLoanStatusMap(params: {
     selectedYear,
     selectedMonth,
     selectedPeriodId,
+    cooldownMonths = 3,
   } = params;
 
   const activeMemberIds = new Set(members.filter((m) => m.is_active).map((m) => m.id));
@@ -385,6 +395,7 @@ export function buildMemberLoanStatusMap(params: {
       selectedYear,
       selectedMonth,
       selectedPeriodId,
+      cooldownMonths,
     });
     map.set(loan.member_id, status);
   }

@@ -54,6 +54,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
       selectedYear,
       selectedMonth,
       selectedPeriodId: selectedPeriod?.id ?? null,
+      cooldownMonths: settings.loan_cooldown_months ?? 3,
     });
   }, [
     loanPayments,
@@ -63,6 +64,7 @@ export function RemindersModal({ isOpen, onClose }: RemindersModalProps) {
     selectedMonth,
     selectedPeriod?.id,
     selectedYear,
+    settings.loan_cooldown_months,
   ]);
 
   const hasAnyLoans = memberLoans.length > 0;

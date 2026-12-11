@@ -79,6 +79,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
       selectedYear,
       selectedMonth,
       selectedPeriodId: selectedPeriod?.id ?? null,
+      cooldownMonths: settings.loan_cooldown_months ?? 3,
     });
   }, [
     loanPayments,
@@ -88,6 +89,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
     selectedMonth,
     selectedPeriod?.id,
     selectedYear,
+    settings.loan_cooldown_months,
   ]);
 
   const memberStatuses = useMemo(

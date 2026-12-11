@@ -114,10 +114,24 @@ export function SettingsView() {
     String(settings.default_minimum_contribution)
   );
   const [deadlineText, setDeadlineText] = useState(settings.payment_deadline_text);
+  const [defaultLoanAmount, setDefaultLoanAmount] = useState(
+    String(settings.default_loan_amount ?? 10000)
+  );
+  const [defaultLoanMonths, setDefaultLoanMonths] = useState(
+    String(settings.default_loan_months ?? 10)
+  );
+  const [loanEligibilityMonths, setLoanEligibilityMonths] = useState(
+    String(settings.loan_eligibility_months ?? 4)
+  );
+  const [loanCooldownMonths, setLoanCooldownMonths] = useState(
+    String(settings.loan_cooldown_months ?? 3)
+  );
   const [reminderTemplate, setReminderTemplate] = useState(() =>
     resolveReminderTemplate(settings.reminder_template)
   );
   const [savingSettings, setSavingSettings] = useState(false);
+  const [confirmingRules, setConfirmingRules] = useState(false);
+  const [savingRules, setSavingRules] = useState(false);
 
   // Organiser management form
   const [editingOrg, setEditingOrg] = useState<Organiser | null>(null);
@@ -133,8 +147,21 @@ export function SettingsView() {
     setSubtitle(settings.subtitle);
     setMinContribution(String(settings.default_minimum_contribution));
     setDeadlineText(settings.payment_deadline_text);
+    setDefaultLoanAmount(String(settings.default_loan_amount ?? 10000));
+    setDefaultLoanMonths(String(settings.default_loan_months ?? 10));
+    setLoanEligibilityMonths(String(settings.loan_eligibility_months ?? 4));
+    setLoanCooldownMonths(String(settings.loan_cooldown_months ?? 3));
     setReminderTemplate(resolveReminderTemplate(settings.reminder_template));
   }, [settings]);
+
+  const buildBasicRulesPayload = () => ({
+    default_minimum_contribution: Math.max(1, Number(minContribution) || 200),
+    payment_deadline_text: deadlineText.trim() || '1st–10th',
+    default_loan_amount: Math.max(100, Number(defaultLoanAmount) || 10000),
+    default_loan_months: Math.max(1, Math.min(60, Math.round(Number(defaultLoanMonths) || 10))),
+    loan_eligibility_months: Math.max(0, Math.round(Number(loanEligibilityMonths) || 0)),
+    loan_cooldown_months: Math.max(0, Math.round(Number(loanCooldownMonths) || 0)),
+  });
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,12 +170,21 @@ export function SettingsView() {
       await updateSettings({
         organisation_name: orgName.trim(),
         subtitle: subtitle.trim(),
-        default_minimum_contribution: Math.max(1, Number(minContribution) || 200),
-        payment_deadline_text: deadlineText.trim() || '1st–10th',
+        ...buildBasicRulesPayload(),
         reminder_template: reminderTemplate,
       });
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleConfirmBasicRules = async () => {
+    setSavingRules(true);
+    try {
+      const ok = await updateSettings(buildBasicRulesPayload());
+      if (ok) setConfirmingRules(false);
+    } finally {
+      setSavingRules(false);
     }
   };
 
@@ -394,6 +430,132 @@ export function SettingsView() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 disabled:bg-slate-50 text-sm"
                 />
               </div>
+            </div>
+
+            {/* Committee Basic Rules (Forward-Only) */}
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                  <Coins className="w-4 h-4 text-amber-700" />
+                  Committee Basic Rules (Loan &amp; Repayment Defaults)
+                </div>
+                <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full tabular-nums">
+                  Monthly Installment: ₹
+                  {Math.ceil(
+                    Math.max(100, Number(defaultLoanAmount) || 10000) /
+                      Math.max(1, Math.round(Number(defaultLoanMonths) || 10))
+                  ).toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Default Loan Amount (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="100"
+                    step="100"
+                    disabled={!isSuperAdmin}
+                    value={defaultLoanAmount}
+                    onChange={(e) => setDefaultLoanAmount(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white disabled:bg-slate-50 text-sm font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Repayment Period (Months)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="60"
+                    step="1"
+                    disabled={!isSuperAdmin}
+                    value={defaultLoanMonths}
+                    onChange={(e) => setDefaultLoanMonths(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white disabled:bg-slate-50 text-sm font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Loan Eligibility Tenure (Months)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="1"
+                    disabled={!isSuperAdmin}
+                    value={loanEligibilityMonths}
+                    onChange={(e) => setLoanEligibilityMonths(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white disabled:bg-slate-50 text-sm font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Wait After Loan Paid (Months)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="36"
+                    step="1"
+                    disabled={!isSuperAdmin}
+                    value={loanCooldownMonths}
+                    onChange={(e) => setLoanCooldownMonths(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white disabled:bg-slate-50 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                <strong>Effective from today forward:</strong> Changing minimal contribution or loan rules applies automatically to current &amp; upcoming months and new loans going forward. Past months&apos; dues, previous payments, and already-issued loans remain unchanged.
+              </p>
+
+              {isSuperAdmin && (
+                <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+                  {confirmingRules ? (
+                    <div className="w-full sm:w-auto flex flex-wrap items-center justify-between sm:justify-end gap-2 p-2.5 rounded-xl bg-white border border-amber-300">
+                      <span className="text-xs font-bold text-amber-950">
+                        Confirm new rules from today forward?
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={savingRules}
+                          onClick={() => setConfirmingRules(false)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingRules}
+                          onClick={() => void handleConfirmBasicRules()}
+                          className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {savingRules ? 'Confirming...' : 'Yes, Confirm Rules'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingRules(true)}
+                      className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shadow-2xs"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Confirm Basic Rules
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {isSuperAdmin && (

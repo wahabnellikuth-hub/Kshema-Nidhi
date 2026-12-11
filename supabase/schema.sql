@@ -159,6 +159,10 @@ create table if not exists public.organisation_settings (
   default_minimum_contribution numeric(10, 2) not null default 200.00 check (default_minimum_contribution > 0),
   payment_deadline_text text not null default '1st–10th',
   loan_management_enabled boolean not null default false,
+  default_loan_amount numeric(10, 2) not null default 10000.00 check (default_loan_amount > 0),
+  default_loan_months integer not null default 10 check (default_loan_months between 1 and 60),
+  loan_eligibility_months integer not null default 4 check (loan_eligibility_months >= 0),
+  loan_cooldown_months integer not null default 3 check (loan_cooldown_months >= 0),
   reminder_template text not null default E'*അറിയിപ്പ്*\n\nപ്രിയ {{serial_number}}. {{member_name}},\n\nഇന്ന് {{today_date}}. {{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ (₹{{minimum_amount}}) പെട്ടെന്ന് അടച്ചു തീർക്കുക.\n\n{{balance_note}}\n\nNB: Gpay ചെയ്യുകയാണെങ്കിൽ ഗ്രൂപ്പിൽ വിട്ട QR Code ഉപയോഗിച്ച് മാത്രം Payment ചെയ്യുക.\n\nചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി.',
   updated_at timestamptz not null default now(),
   updated_by uuid references public.organisers(id) on delete set null
@@ -166,6 +170,14 @@ create table if not exists public.organisation_settings (
 
 alter table public.organisation_settings
   add column if not exists loan_management_enabled boolean not null default false;
+alter table public.organisation_settings
+  add column if not exists default_loan_amount numeric(10, 2) not null default 10000.00;
+alter table public.organisation_settings
+  add column if not exists default_loan_months integer not null default 10;
+alter table public.organisation_settings
+  add column if not exists loan_eligibility_months integer not null default 4;
+alter table public.organisation_settings
+  add column if not exists loan_cooldown_months integer not null default 3;
 
 alter table public.organisation_settings
   alter column established_label set default 'January 2026';

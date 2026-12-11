@@ -35,7 +35,7 @@ export function LoanDetailsModal({
   onRecordLoanInstallment,
   onEditLoanPayment,
 }: LoanDetailsModalProps) {
-  const { canEdit, loanPayments, reverseLoanPayment } = useApp();
+  const { canEdit, loanPayments, reverseLoanPayment, settings } = useApp();
   const [reversingId, setReversingId] = useState<string | null>(null);
   const [reversalReason, setReversalReason] = useState('');
 
@@ -130,7 +130,7 @@ export function LoanDetailsModal({
           <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
             <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
               <Hourglass className="w-4 h-4 text-amber-700 shrink-0" />
-              3-Month Waiting Period Before Next Loan
+              {Number(settings.loan_cooldown_months ?? 3)}-Month Waiting Period Before Next Loan
             </div>
             <p className="text-amber-900 leading-relaxed">{cooldownInfo.reason}</p>
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold text-amber-800 pt-0.5 tabular-nums">

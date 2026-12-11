@@ -69,6 +69,7 @@ export function MonthlyReportsPanel() {
       selectedYear,
       selectedMonth,
       selectedPeriodId: selectedPeriod?.id ?? null,
+      cooldownMonths: settings.loan_cooldown_months ?? 3,
     });
   }, [
     loanPayments,
@@ -78,6 +79,7 @@ export function MonthlyReportsPanel() {
     selectedMonth,
     selectedPeriod?.id,
     selectedYear,
+    settings.loan_cooldown_months,
   ]);
 
   const memberStatuses = useMemo(
@@ -129,6 +131,7 @@ export function MonthlyReportsPanel() {
               selectedYear: entry.year,
               selectedMonth: entry.month,
               selectedPeriodId: dbPeriod?.id ?? null,
+              cooldownMonths: settings.loan_cooldown_months ?? 3,
             })
           : undefined;
       const monthSummary = computeMonthlySummary(
@@ -157,6 +160,7 @@ export function MonthlyReportsPanel() {
     selectedMonth,
     selectedYear,
     settings.default_minimum_contribution,
+    settings.loan_cooldown_months,
   ]);
 
   const chartData = useMemo(

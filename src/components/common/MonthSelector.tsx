@@ -13,6 +13,7 @@ export function MonthSelector() {
     selectedYear,
     selectedMonth,
     selectedPeriod,
+    monthlyPeriods,
     canGoPreviousMonth,
     goToPreviousMonth,
     goToNextMonth,
@@ -20,11 +21,18 @@ export function MonthSelector() {
   } = useApp();
 
   const now = new Date();
-  const maxYear = Math.max(now.getFullYear(), selectedYear, INITIATIVE_START_YEAR);
+  const maxExistingYear = monthlyPeriods.reduce(
+    (max, p) => Math.max(max, p.year),
+    INITIATIVE_START_YEAR
+  );
+  const maxYear = Math.max(now.getFullYear(), selectedYear, maxExistingYear, INITIATIVE_START_YEAR);
+  const maxExistingMonthInMaxYear = monthlyPeriods
+    .filter((p) => p.year === maxYear)
+    .reduce((max, p) => Math.max(max, p.month), 1);
   const maxMonth =
     maxYear === now.getFullYear()
-      ? Math.max(now.getMonth() + 1, selectedMonth, INITIATIVE_START_MONTH)
-      : Math.max(selectedMonth, 12);
+      ? Math.max(now.getMonth() + 1, selectedMonth, maxExistingMonthInMaxYear, INITIATIVE_START_MONTH)
+      : Math.max(selectedMonth, maxExistingMonthInMaxYear, 12);
 
   const periodOptions = listPeriodsFromStart(maxYear, maxMonth);
 

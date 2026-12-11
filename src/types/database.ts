@@ -106,6 +106,10 @@ export interface OrganisationSettings {
   default_minimum_contribution: number;
   payment_deadline_text: string;
   loan_management_enabled: boolean;
+  default_loan_amount: number;
+  default_loan_months: number;
+  loan_eligibility_months: number;
+  loan_cooldown_months: number;
   reminder_template: string;
   updated_at: string;
   updated_by: string | null;

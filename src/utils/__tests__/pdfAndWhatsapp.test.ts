@@ -76,13 +76,15 @@ describe('PDF extraction & WhatsApp helpers', () => {
     });
 
     expect(defaultText).toContain('*ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി*');
-    expect(defaultText).toContain('Total Active Members: 120');
-    expect(defaultText).toContain('Paid Members: 90');
-    expect(defaultText).toContain('Pending Members: 30');
-    expect(defaultText).toContain('Updated:');
+    expect(defaultText).toContain('📅 *April 2026*');
+    expect(defaultText).toContain('👥 *Total Members:* 120');
+    expect(defaultText).toContain('✅ *Paid:* 90');
+    expect(defaultText).toContain('⏳ *Pending:* 30');
+    expect(defaultText).toContain('📊 *Completion:* 75%');
+    expect(defaultText).toContain('🕒 ');
     expect(defaultText).toContain('_ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി_');
     expect(defaultText).not.toContain('സഹകരിച്ച എല്ലാവർക്കും ജസാക്കല്ലാഹു ഖൈർ.');
-    expect(defaultText).not.toContain('Total Collected:');
+    expect(defaultText).not.toContain('*Collected:*');
 
     const withAmountText = buildStatusText({
       organisationName: 'CHUNDAMANNA MAHALLU KSHEMANIDHI',
@@ -90,7 +92,7 @@ describe('PDF extraction & WhatsApp helpers', () => {
       summary: sampleSummary,
       includeCollectedAmount: true,
     });
-    expect(withAmountText).toContain('Total Collected: ₹19,500');
+    expect(withAmountText).toContain('💰 *Collected:* ₹19,500');
   });
 
   it('formats Paid and Pending member lists for WhatsApp groups in serial order', () => {

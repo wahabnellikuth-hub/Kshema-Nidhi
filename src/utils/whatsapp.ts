@@ -215,40 +215,36 @@ export function buildStatusText(params: {
 
   const lines = [
     '*ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി*',
-    `Monthly Collection Status — *${monthLabel}*`,
-    ...(generatedAt ? [`Updated: ${formatExactDateTime(generatedAt)}`] : []),
+    `📅 *${monthLabel}*`,
+    ...(generatedAt ? [`🕒 ${formatExactDateTime(generatedAt)}`] : []),
     '',
-    `Total Active Members: ${summary.totalActiveMembers}`,
-    `Paid Members: ${summary.paidMembersCount}`,
-    `Pending Members: ${summary.pendingMembersCount}`,
-    `Completion Rate: ${summary.completionPercentage}%`,
+    `👥 *Total Members:* ${summary.totalActiveMembers}`,
+    `✅ *Paid:* ${summary.paidMembersCount}`,
+    `⏳ *Pending:* ${summary.pendingMembersCount}`,
+    `📊 *Completion:* ${summary.completionPercentage}%`,
   ];
 
   if (loanSummary && loanSummary.totalLoanMembers > 0) {
     lines.push(
       '',
-      `Loan Members: ${loanSummary.totalLoanMembers} (Paid: ${loanSummary.paidLoanMembersCount} | Pending: ${loanSummary.pendingLoanMembersCount})`
+      `🪙 *Loan:* ${loanSummary.totalLoanMembers} (✅ ${loanSummary.paidLoanMembersCount} | ⏳ ${loanSummary.pendingLoanMembersCount})`
     );
   }
 
   if (includeCollectedAmount) {
     lines.push(
       '',
-      `Total Collected: ${formatINR(summary.totalCollected)}`,
-      `• UPI: ${formatINR(summary.upiCollected)}`,
-      `• Cash: ${formatINR(summary.cashCollected)}`
+      `💰 *Collected:* ${formatINR(summary.totalCollected)}`,
+      `• *UPI:* ${formatINR(summary.upiCollected)} | *Cash:* ${formatINR(summary.cashCollected)}`
     );
     if (loanSummary && loanSummary.totalLoanCollected > 0) {
       lines.push(
-        `Loan Repayments Collected: ${formatINR(loanSummary.totalLoanCollected)} (UPI: ${formatINR(loanSummary.upiLoanCollected)} | Cash: ${formatINR(loanSummary.cashLoanCollected)})`
+        `🪙 *Loan Collected:* ${formatINR(loanSummary.totalLoanCollected)} (UPI: ${formatINR(loanSummary.upiLoanCollected)} | Cash: ${formatINR(loanSummary.cashLoanCollected)})`
       );
     }
   }
 
-  lines.push(
-    '',
-    '_ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി_'
-  );
+  lines.push('', '_ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി കമ്മിറ്റി_');
 
   return lines.join('\n');
 }

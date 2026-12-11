@@ -24,10 +24,15 @@ export function LoanFormModal({
   member,
   cooldownInfo = null,
 }: LoanFormModalProps) {
-  const { selectedYear, selectedMonth, currentOrganiser, issueLoan } = useApp();
+  const { selectedYear, selectedMonth, currentOrganiser, settings, issueLoan } = useApp();
 
-  const [loanAmount, setLoanAmount] = useState('10000');
-  const [totalMonths, setTotalMonths] = useState('10');
+  const defaultLoanAmount = Number(settings.default_loan_amount ?? 10000);
+  const defaultLoanMonths = Number(settings.default_loan_months ?? 10);
+  const minEligibilityMonths = Number(settings.loan_eligibility_months ?? 4);
+  const cooldownMonths = Number(settings.loan_cooldown_months ?? 3);
+
+  const [loanAmount, setLoanAmount] = useState(String(defaultLoanAmount));
+  const [totalMonths, setTotalMonths] = useState(String(defaultLoanMonths));
   const [disbursedYear, setDisbursedYear] = useState(selectedYear);
   const [disbursedMonth, setDisbursedMonth] = useState(selectedMonth);
   const [priorPaidMonths, setPriorPaidMonths] = useState('0');
@@ -39,14 +44,14 @@ export function LoanFormModal({
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
-    setLoanAmount('10000');
-    setTotalMonths('10');
+    setLoanAmount(String(defaultLoanAmount));
+    setTotalMonths(String(defaultLoanMonths));
     setDisbursedYear(selectedYear);
     setDisbursedMonth(selectedMonth);
     setPriorPaidMonths('0');
     setDisbursedDate(toLocalDateTimeInputValue());
     setNotes('');
-  }, [isOpen, selectedMonth, selectedYear]);
+  }, [defaultLoanAmount, defaultLoanMonths, isOpen, selectedMonth, selectedYear]);
 
   const now = new Date();
   const periodOptions = listPeriodsFromStart(
@@ -55,7 +60,7 @@ export function LoanFormModal({
   );
 
   const numericAmount = Math.max(1, Number(loanAmount) || 0);
-  const numericMonths = Math.max(1, Math.round(Number(totalMonths) || 10));
+  const numericMonths = Math.max(1, Math.round(Number(totalMonths) || defaultLoanMonths || 10));
   const monthlyInstallment = Math.ceil(numericAmount / numericMonths);
   const numericPriorMonths = Math.max(
     0,
@@ -88,7 +93,7 @@ export function LoanFormModal({
   if (!member) return null;
 
   const tenureMonths = getMemberTenureMonths(member.registration_date);
-  const eligible = isMemberEligibleForLoan(member);
+  const eligible = isMemberEligibleForLoan(member, new Date(), minEligibilityMonths);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,7 +145,7 @@ export function LoanFormModal({
           <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
             <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
               <Hourglass className="w-4 h-4 text-amber-700 shrink-0" />
-              Next Loan Restricted (3-Month Waiting Period)
+              Next Loan Restricted ({cooldownMonths}-Month Waiting Period)
             </div>
             <p>{cooldownInfo.reason}</p>
           </div>
@@ -171,7 +176,7 @@ export function LoanFormModal({
               </>
             ) : (
               <>
-                <AlertCircle className="w-3 h-3" /> {tenureMonths}m (&lt;4m)
+                <AlertCircle className="w-3 h-3" /> {tenureMonths}m (&lt;{minEligibilityMonths}m)
               </>
             )}
           </span>
