@@ -9,6 +9,7 @@ import {
   History,
   Users,
   Coins,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -57,6 +58,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
   const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'pending'>('all');
   const [loanFilter, setLoanFilter] = useState<'all' | 'loan' | 'loan_due'>('all');
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -137,14 +139,12 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
       if (paymentFilter === 'paid' && classification !== 'paid') return false;
       if (paymentFilter === 'pending' && classification !== 'pending') return false;
 
-      if (loanManagementEnabled) {
-        if (loanFilter === 'loan' && !loanStatus) return false;
-        if (
-          loanFilter === 'loan_due' &&
-          (!loanStatus || !loanStatus.isDueInSelectedMonth || loanStatus.isMonthLoanPaid)
-        ) {
-          return false;
-        }
+      if (loanFilter === 'loan' && !loanStatus) return false;
+      if (
+        loanFilter === 'loan_due' &&
+        (!loanStatus || !loanStatus.isDueInSelectedMonth || loanStatus.isMonthLoanPaid)
+      ) {
+        return false;
       }
 
       if (!q) return true;
@@ -155,7 +155,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
 
       return matchesName || matchesSerial || matchesMobile;
     });
-  }, [activeFilter, loanFilter, loanManagementEnabled, memberStatuses, paymentFilter, searchQuery]);
+  }, [activeFilter, loanFilter, memberStatuses, paymentFilter, searchQuery]);
 
   const suggestedSerial = useMemo(() => {
     const numericSerials = members
@@ -248,90 +248,193 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
       <MonthSelector />
 
       {/* Search and Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3 shadow-2xs">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
-          />
-        </div>
+      {(() => {
+        const hasAnyFilter =
+          activeFilter !== 'all' || paymentFilter !== 'all' || loanFilter !== 'all';
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(['all', 'active', 'inactive'] as const).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => setActiveFilter(status)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                  activeFilter === status
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {status === 'all' ? 'All Members' : status === 'active' ? 'Active' : 'Inactive'}
-              </button>
-            ))}
-
-            {loanManagementEnabled && (
-              <>
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5 shadow-2xs">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by name (English / മലയാളം), serial number, or mobile..."
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 outline-none text-sm"
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setLoanFilter((prev) => (prev === 'loan' ? 'all' : 'loan'))}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors ${
-                    loanFilter === 'loan'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                  }`}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  title="Clear search"
+                  className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
                 >
-                  <Coins className="w-3.5 h-3.5" />
-                  Loan ({loanMembersCount})
+                  <X className="w-4 h-4" />
                 </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setLoanFilter((prev) => (prev === 'loan_due' ? 'all' : 'loan_due'))}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                    loanFilter === 'loan_due'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                  onClick={() => setFilterMenuOpen((prev) => !prev)}
+                  aria-expanded={filterMenuOpen}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors ${
+                    filterMenuOpen || hasAnyFilter
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
                   }`}
                 >
-                  Loan Due ({loanDueCount})
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Filter
                 </button>
-              </>
+
+                {activeFilter !== 'all' && (
+                  <span className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
+                    <span>{activeFilter === 'active' ? 'Active' : 'Inactive'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveFilter('all')}
+                      aria-label="Clear member status filter"
+                      title="Clear member status filter"
+                      className="p-0.5 rounded-lg hover:bg-black/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                )}
+
+                {paymentFilter !== 'all' && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl text-xs font-bold border ${
+                      paymentFilter === 'paid'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-red-50 text-red-700 border-red-200'
+                    }`}
+                  >
+                    <span>{paymentFilter === 'paid' ? 'Paid' : 'Pending'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentFilter('all')}
+                      aria-label="Clear payment status filter"
+                      title="Clear payment status filter"
+                      className="p-0.5 rounded-lg hover:bg-black/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                )}
+
+                {loanFilter !== 'all' && (
+                  <span className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300">
+                    <span>{loanFilter === 'loan' ? 'Loan' : 'Loan Due'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setLoanFilter('all')}
+                      aria-label="Clear loan filter"
+                      title="Clear loan filter"
+                      className="p-0.5 rounded-lg hover:bg-black/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                )}
+              </div>
+
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                Showing {filteredStatuses.length} of {memberStatuses.length}
+              </span>
+            </div>
+
+            {filterMenuOpen && (
+              <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {(['all', 'active', 'inactive'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => {
+                        setActiveFilter(status);
+                        setFilterMenuOpen(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        activeFilter === status
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {status === 'all' ? 'All Members' : status === 'active' ? 'Active' : 'Inactive'}
+                    </button>
+                  ))}
+
+                  {(['all', 'paid', 'pending'] as const).map((status) => (
+                    <button
+                      key={`pay-${status}`}
+                      type="button"
+                      onClick={() => {
+                        setPaymentFilter(status);
+                        setFilterMenuOpen(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        paymentFilter === status
+                          ? status === 'paid'
+                            ? 'bg-emerald-600 text-white'
+                            : status === 'pending'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {status === 'all'
+                        ? 'All Months Status'
+                        : status === 'paid'
+                          ? 'Paid'
+                          : 'Pending'}
+                    </button>
+                  ))}
+
+                  {(loanManagementEnabled || loanMembersCount > 0) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoanFilter((prev) => (prev === 'loan' ? 'all' : 'loan'));
+                          setFilterMenuOpen(false);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                          loanFilter === 'loan'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                        }`}
+                      >
+                        <Coins className="w-3.5 h-3.5" />
+                        Loan ({loanMembersCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoanFilter((prev) => (prev === 'loan_due' ? 'all' : 'loan_due'));
+                          setFilterMenuOpen(false);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                          loanFilter === 'loan_due'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                        }`}
+                      >
+                        Loan Due ({loanDueCount})
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
             )}
           </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(['all', 'paid', 'pending'] as const).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => setPaymentFilter(status)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                  paymentFilter === status
-                    ? status === 'paid'
-                      ? 'bg-emerald-600 text-white'
-                      : status === 'pending'
-                        ? 'bg-red-600 text-white'
-                        : 'bg-blue-600 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {status === 'all'
-                  ? 'All Months Status'
-                  : status === 'paid'
-                    ? 'Paid This Month'
-                    : 'Pending This Month'}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Member List */}
       {filteredStatuses.length === 0 ? (

@@ -18,6 +18,8 @@ import {
   SlidersHorizontal,
   FileSpreadsheet,
   Layers,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { Organiser, OrganiserRole } from '../../types/database';
@@ -66,6 +68,8 @@ export function SettingsView() {
     setPeriodStatus,
     signOut,
     showToast,
+    darkMode,
+    toggleDarkMode,
   } = useApp();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -244,14 +248,30 @@ export function SettingsView() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-red-600 text-xs font-bold hover:bg-red-50 inline-flex items-center gap-1.5 self-start"
-        >
-          <LogOut className="w-4 h-4" />
-          Sign Out
-        </button>
+        <div className="flex items-center gap-2 self-start">
+          <button
+            type="button"
+            onClick={toggleDarkMode}
+            className="p-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center"
+            title={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+            aria-label={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+          >
+            {darkMode ? (
+              <Sun className="w-4 h-4 text-amber-400" />
+            ) : (
+              <Moon className="w-4 h-4 text-slate-600" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-red-600 text-xs font-bold hover:bg-red-50 inline-flex items-center gap-1.5"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
       </div>
 
       {/* Current Admin / Organiser Profile Card */}

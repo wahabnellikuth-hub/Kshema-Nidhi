@@ -15,6 +15,8 @@ import {
   ClipboardList,
   ChevronRight,
   X,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { InstallAppButton } from '../common/InstallAppButton';
@@ -34,8 +36,17 @@ const NAV_ITEMS: Array<{
 const MOBILE_BOTTOM_NAV_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/settings');
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { settings, currentOrganiser, organisers, canEdit, refreshAllData, dataLoading, signOut } =
-    useApp();
+  const {
+    settings,
+    currentOrganiser,
+    organisers,
+    canEdit,
+    refreshAllData,
+    dataLoading,
+    signOut,
+    darkMode,
+    toggleDarkMode,
+  } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -204,6 +215,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
             <button
               type="button"
+              onClick={toggleDarkMode}
+              className="py-2 px-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center"
+              title={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+              aria-label={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+            >
+              {darkMode ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-slate-600" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => void signOut()}
               className="py-2 px-3 rounded-xl bg-white border border-slate-200 text-red-600 text-xs font-semibold hover:bg-red-50 flex items-center justify-center gap-1"
               title="Sign Out"
@@ -302,14 +326,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
-                  aria-label="Close navigation menu"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleDarkMode}
+                    className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800"
+                    title={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+                    aria-label={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
+                  >
+                    {darkMode ? (
+                      <Sun className="w-4 h-4 text-amber-400" />
+                    ) : (
+                      <Moon className="w-4 h-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(false)}
+                    className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
+                    aria-label="Close navigation menu"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Settings List Navigation */}

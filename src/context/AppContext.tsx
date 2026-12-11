@@ -50,6 +50,8 @@ interface AppContextValue {
   setSelectedMonthYear: (year: number, month: number) => void;
   settings: OrganisationSettings;
   loanManagementEnabled: boolean;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
   members: Member[];
   monthlyPeriods: MonthlyPeriod[];
   payments: Payment[];
@@ -232,6 +234,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const defaultPeriod = useMemo(() => getDefaultSelectedPeriod(), []);
   const [selectedYear, setSelectedYear] = useState(defaultPeriod.year);
   const [selectedMonth, setSelectedMonth] = useState(defaultPeriod.month);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('kshemanidhi-theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem('kshemanidhi-theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }, [darkMode]);
+
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => !prev);
+  }, []);
 
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -2171,6 +2195,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSelectedMonthYear,
     settings,
     loanManagementEnabled: Boolean(settings.loan_management_enabled),
+    darkMode,
+    toggleDarkMode,
     members,
     monthlyPeriods,
     payments,
