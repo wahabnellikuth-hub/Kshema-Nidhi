@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Users,
@@ -20,6 +20,8 @@ import {
   Layers,
   Moon,
   Sun,
+  Trash2,
+  Smartphone,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { Organiser, OrganiserRole } from '../../types/database';
@@ -62,9 +64,11 @@ export function SettingsView() {
     activityLogs,
     reminderLogs,
     updateSettings,
+    setLoanManagementEnabled,
     uploadBrandingImage,
     addOrUpdateOrganiser,
     reviewOrganiserRequest,
+    deleteOrganiser,
     setPeriodStatus,
     signOut,
     showToast,
@@ -72,6 +76,7 @@ export function SettingsView() {
     toggleDarkMode,
   } = useApp();
 
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as SettingsSection | null;
   const initialSection: SettingsSection =
@@ -91,6 +96,28 @@ export function SettingsView() {
   };
   const [approvalRoles, setApprovalRoles] = useState<Record<string, OrganiserRole>>({});
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [confirmDeleteOrgId, setConfirmDeleteOrgId] = useState<string | null>(null);
+  const [deletingOrgId, setDeletingOrgId] = useState<string | null>(null);
+
+  const handleDeleteOrganiser = async (org: Organiser) => {
+    setDeletingOrgId(org.id);
+    try {
+      const ok = await deleteOrganiser(org.id);
+      if (ok) {
+        setConfirmDeleteOrgId(null);
+        if (editingOrg?.id === org.id) {
+          setEditingOrg(null);
+          setNewOrgName('');
+          setNewOrgEmail('');
+          setNewOrgMobile('');
+          setNewOrgRole('organiser');
+          setNewOrgActive(true);
+        }
+      }
+    } finally {
+      setDeletingOrgId(null);
+    }
+  };
 
   const pendingRegistrations = organisers.filter((o) => o.approval_status === 'pending');
   const rejectedRegistrations = organisers.filter((o) => o.approval_status === 'rejected');
@@ -251,6 +278,15 @@ export function SettingsView() {
         <div className="flex items-center gap-2 self-start">
           <button
             type="button"
+            onClick={() => navigate('/members-portal')}
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs"
+          >
+            <Smartphone className="w-4 h-4" />
+            Members Portal
+          </button>
+
+          <button
+            type="button"
             onClick={toggleDarkMode}
             className="p-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center"
             title={darkMode ? 'Switch to Day Mode' : 'Switch to Night Mode'}
@@ -346,9 +382,9 @@ export function SettingsView() {
                 </p>
               </div>
             </div>
-            {!isSuperAdmin && (
+            {!canEdit && (
               <span className="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full shrink-0">
-                Super Admin only
+                Viewers read-only
               </span>
             )}
           </div>
@@ -367,10 +403,8 @@ export function SettingsView() {
               role="switch"
               aria-checked={loanManagementEnabled}
               aria-label="Toggle Interest-Free Loan Management"
-              disabled={!isSuperAdmin}
-              onClick={() =>
-                void updateSettings({ loan_management_enabled: !loanManagementEnabled })
-              }
+              disabled={!canEdit}
+              onClick={() => void setLoanManagementEnabled(!loanManagementEnabled)}
               className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
                 loanManagementEnabled ? 'bg-amber-500' : 'bg-slate-300'
               }`}
@@ -902,6 +936,39 @@ export function SettingsView() {
                             <XCircle className="w-3.5 h-3.5" />
                             Reject
                           </button>
+                          {isSuperAdmin && org.role !== 'super_admin' && (
+                            confirmDeleteOrgId === org.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingOrgId === org.id}
+                                  onClick={() => void handleDeleteOrganiser(org)}
+                                  className="px-2.5 py-1.5 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-60 text-white text-xs font-bold"
+                                >
+                                  {deletingOrgId === org.id ? 'Deleting...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingOrgId === org.id}
+                                  onClick={() => setConfirmDeleteOrgId(null)}
+                                  className="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteOrgId(org.id)}
+                                title={`Delete ${org.full_name}`}
+                                aria-label={`Delete ${org.full_name}`}
+                                className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
                         </div>
                       </div>
                     );
@@ -941,13 +1008,48 @@ export function SettingsView() {
                       {org.is_active ? 'Active' : 'Disabled'}
                     </span>
                     {isSuperAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => startEditOrganiser(org)}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
-                      >
-                        Edit
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditOrganiser(org)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                        >
+                          Edit
+                        </button>
+                        {org.id !== currentOrganiser?.id && org.role !== 'super_admin' && (
+                          confirmDeleteOrgId === org.id ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deletingOrgId === org.id}
+                                onClick={() => void handleDeleteOrganiser(org)}
+                                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold"
+                              >
+                                {deletingOrgId === org.id ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingOrgId === org.id}
+                                onClick={() => setConfirmDeleteOrgId(null)}
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOrgId(org.id)}
+                              title={`Delete ${org.full_name}`}
+                              aria-label={`Delete ${org.full_name}`}
+                              className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -975,13 +1077,48 @@ export function SettingsView() {
                         Rejected
                       </span>
                       {isSuperAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => startEditOrganiser(org)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
-                        >
-                          Edit
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditOrganiser(org)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                          >
+                            Edit
+                          </button>
+                          {org.id !== currentOrganiser?.id && org.role !== 'super_admin' && (
+                            confirmDeleteOrgId === org.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={deletingOrgId === org.id}
+                                  onClick={() => void handleDeleteOrganiser(org)}
+                                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-bold"
+                                >
+                                  {deletingOrgId === org.id ? 'Deleting...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingOrgId === org.id}
+                                  onClick={() => setConfirmDeleteOrgId(null)}
+                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOrgId(org.id)}
+                                title={`Delete ${org.full_name}`}
+                                aria-label={`Delete ${org.full_name}`}
+                                className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-semibold inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete
+                              </button>
+                            )
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

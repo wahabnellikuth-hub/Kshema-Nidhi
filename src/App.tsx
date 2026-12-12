@@ -14,6 +14,8 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { MembersView } from './components/members/MembersView';
 import { PaymentsView } from './components/payments/PaymentsView';
 import { SettingsView } from './components/settings/SettingsView';
+import { MembersPortalAdminPage } from './components/settings/MembersPortalAdminPage';
+import { MemberPortalPage } from './components/member/MemberPortalPage';
 import { RecordPaymentModal } from './components/payments/RecordPaymentModal';
 import { MemberHistoryModal } from './components/payments/MemberHistoryModal';
 import { RemindersModal } from './components/whatsapp/RemindersModal';
@@ -119,6 +121,10 @@ function AppRoutes() {
 
       <Route path="/reset-password" element={<ResetPasswordScreen />} />
 
+      {/* Standalone Member-Only Portal (zero admin links or info) */}
+      <Route path="/member" element={<MemberPortalPage />} />
+      <Route path="/member/*" element={<Navigate to="/member" replace />} />
+
       <Route
         path="/access-pending"
         element={
@@ -191,6 +197,7 @@ function AppRoutes() {
             }
           />
           <Route path="/settings" element={<SettingsView />} />
+          <Route path="/members-portal" element={<MembersPortalAdminPage />} />
         </Route>
       </Route>
 

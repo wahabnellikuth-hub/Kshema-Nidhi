@@ -111,8 +111,50 @@ export interface OrganisationSettings {
   loan_eligibility_months: number;
   loan_cooldown_months: number;
   reminder_template: string;
+  member_portal_qr_url?: string | null;
+  member_portal_upi_id?: string | null;
+  member_portal_whatsapp?: string | null;
   updated_at: string;
   updated_by: string | null;
+}
+
+export interface MemberPortalSettings {
+  organisation_name: string;
+  subtitle: string;
+  logo_url: string | null;
+  default_minimum_contribution: number;
+  payment_deadline_text: string;
+  loan_management_enabled: boolean;
+  default_loan_amount: number;
+  default_loan_months: number;
+  loan_eligibility_months: number;
+  loan_cooldown_months: number;
+  member_portal_qr_url: string | null;
+  member_portal_upi_id: string | null;
+  member_portal_whatsapp: string | null;
+}
+
+export interface MemberNotification {
+  id: string;
+  title: string;
+  message: string;
+  created_by?: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface MemberPortalPayload {
+  ok: boolean;
+  error?: string;
+  phone?: string;
+  is_default_password?: boolean;
+  portal?: MemberPortalSettings;
+  members?: Member[];
+  monthly_periods?: MonthlyPeriod[];
+  payments?: Payment[];
+  member_loans?: MemberLoan[];
+  loan_payments?: LoanPayment[];
+  notifications?: MemberNotification[];
 }
 
 export type LoanStatus = 'active' | 'completed' | 'cancelled';

@@ -143,6 +143,9 @@ interface AppContextValue {
         | 'reminder_template'
         | 'logo_url'
         | 'banner_url'
+        | 'member_portal_qr_url'
+        | 'member_portal_upi_id'
+        | 'member_portal_whatsapp'
       >
     >
   ) => Promise<boolean>;
@@ -180,7 +183,14 @@ interface AppContextValue {
     }
   ) => Promise<boolean>;
   reverseLoanPayment: (loanPaymentId: string, reason: string) => Promise<boolean>;
-  uploadBrandingImage: (file: File, kind: 'logo' | 'banner') => Promise<string | null>;
+  deleteLoan: (loanId: string) => Promise<boolean>;
+  updateMemberPortalSettings: (input: {
+    member_portal_qr_url: string | null;
+    member_portal_upi_id: string | null;
+    member_portal_whatsapp: string | null;
+  }) => Promise<boolean>;
+  setLoanManagementEnabled: (enabled: boolean) => Promise<boolean>;
+  uploadBrandingImage: (file: File, kind: 'logo' | 'banner' | 'qr') => Promise<string | null>;
   addOrUpdateOrganiser: (input: {
     id?: string;
     full_name: string;
@@ -194,6 +204,8 @@ interface AppContextValue {
     decision: Extract<OrganiserApprovalStatus, 'approved' | 'rejected'>,
     role?: OrganiserRole
   ) => Promise<boolean>;
+  deleteOrganiser: (organiserId: string) => Promise<boolean>;
+  resetMemberPortalPassword: (phoneNumber: string) => Promise<boolean>;
   setPeriodStatus: (periodId: string, status: 'open' | 'closed', notes?: string) => Promise<boolean>;
   wipeRecordsAndMembers: (input: {
     mode: 'full' | 'selective';
@@ -224,6 +236,9 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   loan_eligibility_months: 4,
   loan_cooldown_months: 3,
   reminder_template: DEFAULT_REMINDER_TEMPLATE,
+  member_portal_qr_url: null,
+  member_portal_upi_id: null,
+  member_portal_whatsapp: null,
   updated_at: new Date().toISOString(),
   updated_by: null,
 };
@@ -1273,6 +1288,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'reminder_template'
           | 'logo_url'
           | 'banner_url'
+          | 'member_portal_qr_url'
+          | 'member_portal_upi_id'
+          | 'member_portal_whatsapp'
         >
       >
     ) => {
@@ -1421,8 +1439,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const uploadBrandingImage = useCallback(
-    async (file: File, kind: 'logo' | 'banner'): Promise<string | null> => {
-      if (!supabase || !isSuperAdmin) return null;
+    async (file: File, kind: 'logo' | 'banner' | 'qr'): Promise<string | null> => {
+      if (!supabase || (kind === 'qr' ? !canEdit : !isSuperAdmin)) return null;
       const ext = file.name.split('.').pop() || 'png';
       const filePath = `${kind}-${Date.now()}.${ext}`;
 
@@ -1448,7 +1466,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast('error', `Image upload failed: ${error.message}`);
       return null;
     },
-    [isSuperAdmin, showToast]
+    [canEdit, isSuperAdmin, showToast]
   );
 
   const addOrUpdateOrganiser = useCallback(
@@ -1579,6 +1597,106 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return true;
     },
     [canEdit, currentOrganiser, isSuperAdmin, organisers, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const deleteOrganiser = useCallback(
+    async (organiserId: string) => {
+      if (!supabase || !isSuperAdmin || !currentOrganiser) {
+        showToast('error', 'Only Super Admins can delete organisers or viewers.');
+        return false;
+      }
+
+      if (organiserId === currentOrganiser.id) {
+        showToast('error', 'You cannot delete your own account.');
+        return false;
+      }
+
+      const target = organisers.find((o) => o.id === organiserId);
+      if (target?.role === 'super_admin') {
+        showToast('error', 'Super Admin accounts cannot be deleted. Change their role first.');
+        return false;
+      }
+
+      const { data, error } = await supabase
+        .from('organisers')
+        .delete()
+        .eq('id', organiserId)
+        .select('id');
+
+      if (error) {
+        if (error.code === '42501') {
+          showToast(
+            'error',
+            'Delete blocked by Supabase RLS. Ensure Super Admin manage policy is enabled.'
+          );
+        } else {
+          showToast('error', error.message);
+        }
+        return false;
+      }
+
+      if (!data || data.length === 0) {
+        showToast('error', 'Could not delete account. Please refresh and try again.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'organiser_deleted',
+        entity_type: 'organiser',
+        entity_id: organiserId,
+        summary: `Deleted ${target?.role ?? 'organiser'} ${target?.full_name ?? target?.email ?? organiserId}`,
+        old_data: target ? (target as unknown as Record<string, unknown>) : null,
+      });
+
+      await refreshAllData();
+      showToast('success', `Deleted ${target?.full_name ?? target?.email ?? 'account'}.`);
+      return true;
+    },
+    [currentOrganiser, isSuperAdmin, organisers, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const resetMemberPortalPassword = useCallback(
+    async (phoneNumber: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Only Super Admins or Organisers can reset member passwords.');
+        return false;
+      }
+
+      const { data, error } = await supabase.rpc('admin_reset_member_password', {
+        p_phone: phoneNumber,
+      });
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '42883'
+            ? 'Member Portal SQL is not installed yet. Run supabase/member_portal.sql in Supabase SQL Editor.'
+            : error.message
+        );
+        return false;
+      }
+
+      const res = (data ?? {}) as { ok?: boolean; error?: string; default_password?: string };
+      if (!res.ok) {
+        showToast('error', res.error ?? 'Could not reset member password.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'member_password_reset',
+        entity_type: 'member_portal',
+        summary: `Reset Member Portal password for ${phoneNumber} to default (last 4 digits)`,
+      });
+
+      showToast(
+        'success',
+        `Password reset for ${phoneNumber}. Default password is now "${res.default_password ?? phoneNumber.slice(-4)}".`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, showToast, writeActivityLog]
   );
 
   const issueLoan = useCallback(
@@ -1849,6 +1967,173 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return true;
     },
     [canEdit, currentOrganiser, isSuperAdmin, loanPayments, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const deleteLoan = useCallback(
+    async (loanId: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Only Super Admins or Organisers can delete loans.');
+        return false;
+      }
+
+      const targetLoan = memberLoans.find((l) => l.id === loanId);
+      const targetMember = targetLoan
+        ? members.find((m) => m.id === targetLoan.member_id)
+        : undefined;
+
+      // Remove linked loan payments first (FK restrict)
+      const { error: lpError } = await supabase
+        .from('loan_payments')
+        .delete()
+        .eq('loan_id', loanId);
+
+      if (lpError) {
+        showToast(
+          'error',
+          lpError.code === '42501'
+            ? 'Delete blocked by Supabase RLS. Run updated supabase/member_portal.sql in SQL Editor.'
+            : lpError.message
+        );
+        return false;
+      }
+
+      const { data, error } = await supabase
+        .from('member_loans')
+        .delete()
+        .eq('id', loanId)
+        .select('id');
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '42501'
+            ? 'Delete blocked by Supabase RLS. Run updated supabase/member_portal.sql in SQL Editor.'
+            : error.message
+        );
+        return false;
+      }
+
+      if (!data || data.length === 0) {
+        showToast('error', 'Could not delete loan. Ensure updated supabase/member_portal.sql has been run.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_deleted',
+        entity_type: 'member_loan',
+        entity_id: loanId,
+        summary: `Deleted loan ₹${targetLoan?.loan_amount ?? ''} for ${targetMember ? `#${targetMember.serial_number} ${targetMember.full_name}` : loanId}`,
+        old_data: targetLoan ? (targetLoan as unknown as Record<string, unknown>) : null,
+      });
+
+      await refreshAllData();
+      showToast('success', 'Loan and its repayments deleted.');
+      return true;
+    },
+    [canEdit, currentOrganiser, memberLoans, members, refreshAllData, showToast, writeActivityLog]
+  );
+
+  const updateMemberPortalSettings = useCallback(
+    async (input: {
+      member_portal_qr_url: string | null;
+      member_portal_upi_id: string | null;
+      member_portal_whatsapp: string | null;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Only Super Admins or Organisers can update Member Portal settings.');
+        return false;
+      }
+
+      if (isSuperAdmin) {
+        return updateSettings(input);
+      }
+
+      const { data, error } = await supabase.rpc('update_member_portal_settings', {
+        p_qr_url: input.member_portal_qr_url,
+        p_upi_id: input.member_portal_upi_id,
+        p_whatsapp: input.member_portal_whatsapp,
+      });
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '42883'
+            ? 'Run updated supabase/member_portal.sql in Supabase SQL Editor first.'
+            : error.message
+        );
+        return false;
+      }
+
+      const res = (data ?? {}) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        showToast('error', res.error ?? 'Could not save Member Portal settings.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'member_portal_settings_updated',
+        entity_type: 'settings',
+        summary: 'Updated Member Portal QR/UPI/WhatsApp settings',
+      });
+
+      setSettings((prev) => ({
+        ...prev,
+        ...input,
+      }));
+      showToast('success', 'Member Portal settings saved.');
+      return true;
+    },
+    [canEdit, currentOrganiser, isSuperAdmin, showToast, updateSettings, writeActivityLog]
+  );
+
+  const setLoanManagementEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'Only Super Admins or Organisers can toggle Loan Management.');
+        return false;
+      }
+
+      if (isSuperAdmin) {
+        return updateSettings({ loan_management_enabled: enabled });
+      }
+
+      const { data, error } = await supabase.rpc('set_loan_management_enabled', {
+        p_enabled: enabled,
+      });
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '42883'
+            ? 'Run updated supabase/member_portal.sql in Supabase SQL Editor first.'
+            : error.message
+        );
+        return false;
+      }
+
+      const res = (data ?? {}) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        showToast('error', res.error ?? 'Could not update Loan Management.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'loan_management_toggled',
+        entity_type: 'settings',
+        summary: `${enabled ? 'Enabled' : 'Disabled'} Interest-Free Loan Management`,
+      });
+
+      setSettings((prev) => ({
+        ...prev,
+        loan_management_enabled: enabled,
+      }));
+      showToast('success', `Loan Management ${enabled ? 'enabled' : 'disabled'}.`);
+      return true;
+    },
+    [canEdit, currentOrganiser, isSuperAdmin, showToast, updateSettings, writeActivityLog]
   );
 
   const updateLoanPayment = useCallback(
@@ -2228,9 +2513,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     recordLoanPayment,
     updateLoanPayment,
     reverseLoanPayment,
+    deleteLoan,
+    updateMemberPortalSettings,
+    setLoanManagementEnabled,
     uploadBrandingImage,
     addOrUpdateOrganiser,
     reviewOrganiserRequest,
+    deleteOrganiser,
+    resetMemberPortalPassword,
     setPeriodStatus,
     wipeRecordsAndMembers,
   };
