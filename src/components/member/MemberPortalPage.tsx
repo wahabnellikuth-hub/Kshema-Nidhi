@@ -57,6 +57,7 @@ type PortalTab = 'home' | 'history' | 'loan' | 'notifications' | 'profile';
 
 const SESSION_KEY = 'kshemanidhi_member_portal_session_v1';
 const PHOTO_KEY_PREFIX = 'kshemanidhi_member_photo_';
+const NOTIF_SEEN_KEY_PREFIX = 'kshemanidhi_member_notif_seen_';
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 
 interface StoredMemberSession {
@@ -144,6 +145,7 @@ export function MemberPortalPage() {
   const [showQrCode, setShowQrCode] = useState(false);
   const [profilePhotos, setProfilePhotos] = useState<Record<string, string>>({});
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [seenNotifTs, setSeenNotifTs] = useState<number>(0);
 
   // Change password state
   const [currentPw, setCurrentPw] = useState('');
@@ -195,6 +197,33 @@ export function MemberPortalPage() {
     }
     return { ok: true };
   };
+
+  // Use a separate PWA manifest so Members Portal can be added to Home Screen
+  // alongside the Admin app as its own standalone icon.
+  React.useEffect(() => {
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const appleTitleMeta = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-title"]'
+    );
+
+    const prevManifest = manifestLink?.getAttribute('href') ?? '/manifest.webmanifest';
+    const prevTheme = themeMeta?.getAttribute('content') ?? '#1e40af';
+    const prevAppleTitle = appleTitleMeta?.getAttribute('content') ?? 'Kshemanidhi';
+    const prevDocTitle = document.title;
+
+    manifestLink?.setAttribute('href', '/manifest-member.webmanifest');
+    themeMeta?.setAttribute('content', '#0f766e');
+    appleTitleMeta?.setAttribute('content', 'KM Member');
+    document.title = 'Kshemanidhi Members Portal';
+
+    return () => {
+      manifestLink?.setAttribute('href', prevManifest);
+      themeMeta?.setAttribute('content', prevTheme);
+      appleTitleMeta?.setAttribute('content', prevAppleTitle);
+      document.title = prevDocTitle;
+    };
+  }, []);
 
   // Restore session from sessionStorage once on mount
   React.useEffect(() => {
@@ -391,6 +420,54 @@ export function MemberPortalPage() {
   const allLoanPayments: LoanPayment[] = portalData?.loan_payments ?? [];
   const notifications: MemberNotification[] = portalData?.notifications ?? [];
 
+  const phoneKey = portalData?.phone ?? savedCreds?.phone ?? '';
+
+  React.useEffect(() => {
+    if (!phoneKey) return;
+    try {
+      const raw = window.localStorage.getItem(`${NOTIF_SEEN_KEY_PREFIX}${phoneKey}`);
+      setSeenNotifTs(raw ? Number(raw) || 0 : 0);
+    } catch {
+      setSeenNotifTs(0);
+    }
+  }, [phoneKey]);
+
+  const unreadNotifications = useMemo(
+    () =>
+      notifications.filter((n) => {
+        const ts = new Date(n.created_at).getTime();
+        return Number.isFinite(ts) && ts > seenNotifTs;
+      }),
+    [notifications, seenNotifTs]
+  );
+  const unreadCount = unreadNotifications.length;
+
+  const markNotificationsAsSeen = React.useCallback(() => {
+    if (!phoneKey || notifications.length === 0) return;
+    const latestTs = notifications.reduce((max, n) => {
+      const ts = new Date(n.created_at).getTime();
+      return Number.isFinite(ts) && ts > max ? ts : max;
+    }, Date.now());
+    setSeenNotifTs(latestTs);
+    try {
+      window.localStorage.setItem(`${NOTIF_SEEN_KEY_PREFIX}${phoneKey}`, String(latestTs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [notifications, phoneKey]);
+
+  const openNotificationsTab = () => {
+    setActiveTab('notifications');
+    setDrawerOpen(false);
+    markNotificationsAsSeen();
+  };
+
+  React.useEffect(() => {
+    if (activeTab === 'notifications' && unreadCount > 0) {
+      markNotificationsAsSeen();
+    }
+  }, [activeTab, markNotificationsAsSeen, unreadCount]);
+
   const currentPeriod = useMemo(
     () => monthlyPeriods.find((p) => p.period_key === currentPeriodKey) ?? null,
     [currentPeriodKey, monthlyPeriods]
@@ -454,13 +531,6 @@ export function MemberPortalPage() {
   const isOverallPartial =
     !isOverallPaid && (isVarisankhyaPartial || (hasLoanDueThisMonth && (loanStatus?.paidInSelectedMonth ?? 0) > 0) || (isVarisankhyaPaid && hasLoanDueThisMonth && !isLoanPaidThisMonth));
 
-  const dueAmountForUpi = useMemo(() => {
-    const varisankhyaDue = Math.max(0, minContribution - paidThisMonth);
-    const loanDue = hasLoanDueThisMonth ? Math.max(0, loanStatus?.remainingInSelectedMonth ?? 0) : 0;
-    const total = varisankhyaDue + loanDue;
-    return total > 0 ? total : minContribution;
-  }, [hasLoanDueThisMonth, loanStatus?.remainingInSelectedMonth, minContribution, paidThisMonth]);
-
   const historyRows = useMemo(() => {
     if (!activeMember) return [];
     const periodList = listPeriodsFromStart(current.year, current.month).reverse();
@@ -495,7 +565,6 @@ export function MemberPortalPage() {
     const params = new URLSearchParams({
       pa: upiId,
       pn: orgName.slice(0, 40),
-      am: String(dueAmountForUpi),
       cu: 'INR',
       tn: activeMember
         ? `Kshemanidhi #${activeMember.serial_number} ${currentMonthLabel}`
@@ -515,21 +584,32 @@ export function MemberPortalPage() {
     }
   };
 
+  const resolveTemplate = (template: string) => {
+    if (!activeMember) return template;
+    return template
+      .replaceAll('{{serial_number}}', activeMember.serial_number)
+      .replaceAll('{{member_name}}', activeMember.full_name)
+      .replaceAll('{{month_label}}', currentMonthLabel)
+      .replaceAll('{{mobile_number}}', activeMember.mobile_number);
+  };
+
   const openWhatsAppScreenshot = () => {
     if (!adminWhatsApp || !activeMember) return;
     const phone = formatWhatsAppNumber(adminWhatsApp);
-    const msg = encodeURIComponent(
-      `Assalamu Alaikum,\nI have paid my Kshemanidhi contribution for ${currentMonthLabel}.\n\nSerial No: #${activeMember.serial_number}\nName: ${activeMember.full_name}\nAmount: ${formatINR(dueAmountForUpi)}\n\nPlease find the payment screenshot attached for verification.`
-    );
+    const rawTemplate =
+      portalSettings?.member_portal_screenshot_template?.trim() ||
+      `Assalamu Alaikum,\nI have paid my Kshemanidhi subscription for {{month_label}}.\n\nSerial No: #{{serial_number}}\nName: {{member_name}}\n\nPlease find the payment screenshot attached for verification.`;
+    const msg = encodeURIComponent(resolveTemplate(rawTemplate));
     window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
   const openWhatsAppLoanApply = () => {
     if (!adminWhatsApp || !activeMember) return;
     const phone = formatWhatsAppNumber(adminWhatsApp);
-    const msg = encodeURIComponent(
-      `Assalamu Alaikum,\nI would like to apply for an Interest-Free Loan under Kshemanidhi.\n\nSerial No: #${activeMember.serial_number}\nName: ${activeMember.full_name}\nMobile: ${activeMember.mobile_number}`
-    );
+    const rawTemplate =
+      portalSettings?.member_portal_loan_apply_template?.trim() ||
+      `Assalamu Alaikum,\nI would like to apply for an Interest-Free Loan under Kshemanidhi.\n\nSerial No: #{{serial_number}}\nName: {{member_name}}\nMobile: {{mobile_number}}`;
+    const msg = encodeURIComponent(resolveTemplate(rawTemplate));
     window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
@@ -659,14 +739,14 @@ export function MemberPortalPage() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setActiveTab('notifications')}
+              onClick={openNotificationsTab}
               title="Notifications"
               aria-label="Notifications"
               className="relative p-2 rounded-full text-slate-600 hover:bg-slate-100 transition-colors"
             >
               <Bell className="w-4 h-4" />
-              {notifications.length > 0 && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white" />
+              {unreadCount > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white animate-pulse" />
               )}
             </button>
 
@@ -812,7 +892,7 @@ export function MemberPortalPage() {
                   id: 'notifications' as const,
                   label: 'Notifications',
                   icon: Bell,
-                  badge: notifications.length,
+                  badge: unreadCount,
                 },
                 { id: 'profile' as const, label: 'Profile & Security', icon: User, badge: 0 },
               ].map((item) => {
@@ -823,8 +903,12 @@ export function MemberPortalPage() {
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(item.id);
-                      setDrawerOpen(false);
+                      if (item.id === 'notifications') {
+                        openNotificationsTab();
+                      } else {
+                        setActiveTab(item.id);
+                        setDrawerOpen(false);
+                      }
                     }}
                     className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
                       active
@@ -958,6 +1042,49 @@ export function MemberPortalPage() {
                 </div>
               </div>
             </div>
+
+            {/* Unread New Notification Alert (closes automatically once opened) */}
+            {unreadCount > 0 && unreadNotifications[0] && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 shadow-2xs flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={openNotificationsTab}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
+                      {unreadCount === 1
+                        ? 'New Notification'
+                        : `${unreadCount} New Notifications`}
+                    </div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 truncate font-banner-malayalam">
+                      {unreadNotifications[0].title}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={openNotificationsTab}
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold"
+                  >
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={markNotificationsAsSeen}
+                    title="Dismiss alert"
+                    aria-label="Dismiss alert"
+                    className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-200/60"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Default password reminder */}
             {portalData.is_default_password && (
@@ -1117,15 +1244,10 @@ export function MemberPortalPage() {
                   <div>
                     <h2 className="text-sm font-extrabold text-slate-900">Pay your subscriptions</h2>
                     <p className="text-[11px] text-slate-500">
-                      Pay via UPI and share the screenshot for verification
+                      Enter the amount in your UPI app and share the screenshot
                     </p>
                   </div>
                 </div>
-                {dueAmountForUpi > 0 && (
-                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 text-xs font-extrabold tabular-nums">
-                    {formatINR(dueAmountForUpi)}
-                  </span>
-                )}
               </div>
 
               {!qrUrl && !upiId && !adminWhatsApp ? (
@@ -1194,7 +1316,7 @@ export function MemberPortalPage() {
                           className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
                         >
                           <Smartphone className="w-4 h-4" />
-                          Open UPI App to Pay {formatINR(dueAmountForUpi)}
+                          Open UPI App to Pay
                         </a>
                         <div className="grid grid-cols-3 gap-2">
                           {[
@@ -1456,11 +1578,6 @@ export function MemberPortalPage() {
                     <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-line font-banner-malayalam leading-relaxed">
                       {n.message}
                     </p>
-                    {n.created_by_name && (
-                      <div className="text-[11px] text-slate-400 pt-1 border-t border-slate-100">
-                        Posted by {n.created_by_name}
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -1626,12 +1743,12 @@ export function MemberPortalPage() {
         )}
       </main>
 
-      {/* Floating Bottom Navigation (mobile & tablet; hidden on desktop where header nav shows) */}
+      {/* Docked Bottom Navigation (attached to bottom with safe-bottom padding to clear Netlify watermark) */}
       <nav
         aria-label="Member navigation"
-        className="lg:hidden fixed left-1/2 -translate-x-1/2 bottom-[calc(env(safe-area-inset-bottom)+3.25rem)] z-30 w-[calc(100%-2rem)] max-w-sm bg-white/95 backdrop-blur border border-slate-200/90 rounded-2xl shadow-lg px-2 py-1.5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] safe-bottom"
       >
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-3 gap-1 px-2 pt-2">
           {[
             { id: 'home' as const, label: 'Home', icon: Home },
             { id: 'history' as const, label: 'History', icon: History },
@@ -1675,50 +1792,56 @@ export function MemberPortalPage() {
               </button>
             </div>
             <div className="p-5 space-y-3 text-sm text-slate-700">
-              <ul className="space-y-2.5 text-xs sm:text-sm">
-                <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>
-                    Standard interest-free loan amount:{' '}
-                    <strong>{formatINR(portalSettings?.default_loan_amount ?? 10000)}</strong>
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>
-                    Repayment duration:{' '}
-                    <strong>{portalSettings?.default_loan_months ?? 10} monthly installments</strong>{' '}
-                    (
-                    {formatINR(
-                      Math.ceil(
-                        (portalSettings?.default_loan_amount ?? 10000) /
-                          Math.max(1, portalSettings?.default_loan_months ?? 10)
-                      )
-                    )}
-                    /month)
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>
-                    Minimum active membership required:{' '}
-                    <strong>{portalSettings?.loan_eligibility_months ?? 4} months</strong>
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>
-                    Waiting period after completing a previous loan:{' '}
-                    <strong>{portalSettings?.loan_cooldown_months ?? 3} months</strong>
-                  </span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>
-                    Regular monthly വരിസംഖ്യ contributions must be up to date for loan approval.
-                  </span>
-                </li>
-              </ul>
+              {portalSettings?.member_portal_loan_rules?.trim() ? (
+                <div className="text-xs sm:text-sm text-slate-700 whitespace-pre-line font-banner-malayalam leading-relaxed bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                  {portalSettings.member_portal_loan_rules}
+                </div>
+              ) : (
+                <ul className="space-y-2.5 text-xs sm:text-sm">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      Standard interest-free loan amount:{' '}
+                      <strong>{formatINR(portalSettings?.default_loan_amount ?? 10000)}</strong>
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      Repayment duration:{' '}
+                      <strong>{portalSettings?.default_loan_months ?? 10} monthly installments</strong>{' '}
+                      (
+                      {formatINR(
+                        Math.ceil(
+                          (portalSettings?.default_loan_amount ?? 10000) /
+                            Math.max(1, portalSettings?.default_loan_months ?? 10)
+                        )
+                      )}
+                      /month)
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      Minimum active membership required:{' '}
+                      <strong>{portalSettings?.loan_eligibility_months ?? 4} months</strong>
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      Waiting period after completing a previous loan:{' '}
+                      <strong>{portalSettings?.loan_cooldown_months ?? 3} months</strong>
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>
+                      Regular monthly വരിസംഖ്യ contributions must be up to date for loan approval.
+                    </span>
+                  </li>
+                </ul>
+              )}
 
               <div className="pt-2 flex gap-2">
                 {adminWhatsApp && (

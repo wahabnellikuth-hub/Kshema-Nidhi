@@ -146,6 +146,9 @@ interface AppContextValue {
         | 'member_portal_qr_url'
         | 'member_portal_upi_id'
         | 'member_portal_whatsapp'
+        | 'member_portal_loan_rules'
+        | 'member_portal_screenshot_template'
+        | 'member_portal_loan_apply_template'
       >
     >
   ) => Promise<boolean>;
@@ -188,6 +191,9 @@ interface AppContextValue {
     member_portal_qr_url: string | null;
     member_portal_upi_id: string | null;
     member_portal_whatsapp: string | null;
+    member_portal_loan_rules?: string | null;
+    member_portal_screenshot_template?: string | null;
+    member_portal_loan_apply_template?: string | null;
   }) => Promise<boolean>;
   setLoanManagementEnabled: (enabled: boolean) => Promise<boolean>;
   uploadBrandingImage: (file: File, kind: 'logo' | 'banner' | 'qr') => Promise<string | null>;
@@ -239,6 +245,9 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   member_portal_qr_url: null,
   member_portal_upi_id: null,
   member_portal_whatsapp: null,
+  member_portal_loan_rules: null,
+  member_portal_screenshot_template: null,
+  member_portal_loan_apply_template: null,
   updated_at: new Date().toISOString(),
   updated_by: null,
 };
@@ -1291,6 +1300,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'member_portal_qr_url'
           | 'member_portal_upi_id'
           | 'member_portal_whatsapp'
+          | 'member_portal_loan_rules'
+          | 'member_portal_screenshot_template'
+          | 'member_portal_loan_apply_template'
         >
       >
     ) => {
@@ -2039,6 +2051,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       member_portal_qr_url: string | null;
       member_portal_upi_id: string | null;
       member_portal_whatsapp: string | null;
+      member_portal_loan_rules?: string | null;
+      member_portal_screenshot_template?: string | null;
+      member_portal_loan_apply_template?: string | null;
     }) => {
       if (!supabase || !canEdit || !currentOrganiser) {
         showToast('error', 'Only Super Admins or Organisers can update Member Portal settings.');
@@ -2053,6 +2068,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         p_qr_url: input.member_portal_qr_url,
         p_upi_id: input.member_portal_upi_id,
         p_whatsapp: input.member_portal_whatsapp,
+        p_loan_rules: input.member_portal_loan_rules ?? null,
+        p_screenshot_template: input.member_portal_screenshot_template ?? null,
+        p_loan_apply_template: input.member_portal_loan_apply_template ?? null,
       });
 
       if (error) {

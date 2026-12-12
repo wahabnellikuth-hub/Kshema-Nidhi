@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FileText,
   KeyRound,
   MessageCircle,
   QrCode,
@@ -19,6 +20,21 @@ import { useApp } from '../../context/AppContext';
 import { supabase } from '../../lib/supabase';
 import type { MemberNotification } from '../../types/database';
 import { formatDateTime, normalizeMobileNumber } from '../../utils/formatters';
+
+export const DEFAULT_PORTAL_SCREENSHOT_TEMPLATE = `Assalamu Alaikum,
+I have paid my Kshemanidhi subscription for {{month_label}}.
+
+Serial No: #{{serial_number}}
+Name: {{member_name}}
+
+Please find the payment screenshot attached for verification.`;
+
+export const DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE = `Assalamu Alaikum,
+I would like to apply for an Interest-Free Loan under Kshemanidhi.
+
+Serial No: #{{serial_number}}
+Name: {{member_name}}
+Mobile: {{mobile_number}}`;
 
 export function MembersPortalAdminPage() {
   const navigate = useNavigate();
@@ -36,8 +52,16 @@ export function MembersPortalAdminPage() {
   const [qrUrl, setQrUrl] = useState(settings.member_portal_qr_url ?? '');
   const [upiId, setUpiId] = useState(settings.member_portal_upi_id ?? '');
   const [whatsapp, setWhatsapp] = useState(settings.member_portal_whatsapp ?? '');
+  const [loanRules, setLoanRules] = useState(settings.member_portal_loan_rules ?? '');
+  const [screenshotTemplate, setScreenshotTemplate] = useState(
+    settings.member_portal_screenshot_template ?? DEFAULT_PORTAL_SCREENSHOT_TEMPLATE
+  );
+  const [loanApplyTemplate, setLoanApplyTemplate] = useState(
+    settings.member_portal_loan_apply_template ?? DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE
+  );
   const [uploadingQr, setUploadingQr] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingTemplates, setSavingTemplates] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [search, setSearch] = useState('');
   const [resettingPhone, setResettingPhone] = useState<string | null>(null);
@@ -133,7 +157,21 @@ export function MembersPortalAdminPage() {
     setQrUrl(settings.member_portal_qr_url ?? '');
     setUpiId(settings.member_portal_upi_id ?? '');
     setWhatsapp(settings.member_portal_whatsapp ?? '');
-  }, [settings.member_portal_qr_url, settings.member_portal_upi_id, settings.member_portal_whatsapp]);
+    setLoanRules(settings.member_portal_loan_rules ?? '');
+    setScreenshotTemplate(
+      settings.member_portal_screenshot_template ?? DEFAULT_PORTAL_SCREENSHOT_TEMPLATE
+    );
+    setLoanApplyTemplate(
+      settings.member_portal_loan_apply_template ?? DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE
+    );
+  }, [
+    settings.member_portal_qr_url,
+    settings.member_portal_upi_id,
+    settings.member_portal_whatsapp,
+    settings.member_portal_loan_rules,
+    settings.member_portal_screenshot_template,
+    settings.member_portal_loan_apply_template,
+  ]);
 
   const portalLink =
     typeof window !== 'undefined' ? `${window.location.origin}/member` : '/member';
@@ -149,6 +187,16 @@ export function MembersPortalAdminPage() {
     }
   };
 
+  const buildSettingsPayload = (overrideQr?: string | null) => ({
+    member_portal_qr_url:
+      overrideQr !== undefined ? overrideQr : qrUrl.trim() || null,
+    member_portal_upi_id: upiId.trim() || null,
+    member_portal_whatsapp: whatsapp.trim() ? normalizeMobileNumber(whatsapp) : null,
+    member_portal_loan_rules: loanRules.trim() || null,
+    member_portal_screenshot_template: screenshotTemplate.trim() || null,
+    member_portal_loan_apply_template: loanApplyTemplate.trim() || null,
+  });
+
   const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -157,11 +205,7 @@ export function MembersPortalAdminPage() {
       const url = await uploadBrandingImage(file, 'qr');
       if (url) {
         setQrUrl(url);
-        await updateMemberPortalSettings({
-          member_portal_qr_url: url,
-          member_portal_upi_id: upiId.trim() || null,
-          member_portal_whatsapp: whatsapp.trim() ? normalizeMobileNumber(whatsapp) : null,
-        });
+        await updateMemberPortalSettings(buildSettingsPayload(url));
       }
     } finally {
       setUploadingQr(false);
@@ -172,13 +216,19 @@ export function MembersPortalAdminPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await updateMemberPortalSettings({
-        member_portal_qr_url: qrUrl.trim() || null,
-        member_portal_upi_id: upiId.trim() || null,
-        member_portal_whatsapp: whatsapp.trim() ? normalizeMobileNumber(whatsapp) : null,
-      });
+      await updateMemberPortalSettings(buildSettingsPayload());
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveRulesAndTemplates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingTemplates(true);
+    try {
+      await updateMemberPortalSettings(buildSettingsPayload());
+    } finally {
+      setSavingTemplates(false);
     }
   };
 
@@ -325,13 +375,7 @@ export function MembersPortalAdminPage() {
                         type="button"
                         onClick={() => {
                           setQrUrl('');
-                          void updateMemberPortalSettings({
-                            member_portal_qr_url: null,
-                            member_portal_upi_id: upiId.trim() || null,
-                            member_portal_whatsapp: whatsapp.trim()
-                              ? normalizeMobileNumber(whatsapp)
-                              : null,
-                          });
+                          void updateMemberPortalSettings(buildSettingsPayload(null));
                         }}
                         className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold inline-flex items-center gap-1"
                       >
@@ -417,6 +461,110 @@ export function MembersPortalAdminPage() {
               </button>
             )}
           </div>
+        </div>
+      </form>
+
+      {/* Loan Application Rules & WhatsApp Message Templates */}
+      <form
+        onSubmit={handleSaveRulesAndTemplates}
+        className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 space-y-5 shadow-2xs"
+      >
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
+            <FileText className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Loan Application Rules &amp; WhatsApp Message Templates
+            </h2>
+            <p className="text-xs text-slate-500">
+              Customize the rules shown when members click &ldquo;Apply for Loan&rdquo; and the WhatsApp messages they send
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Apply for Loan — Rules Text (Malayalam / English)
+            </label>
+            <textarea
+              rows={5}
+              disabled={!canEdit}
+              value={loanRules}
+              onChange={(e) => setLoanRules(e.target.value)}
+              placeholder="Leave empty to show the automatic rules from Organisation Config, or write your custom rules here (one rule per line)..."
+              className="w-full p-3 rounded-2xl border border-slate-200 disabled:bg-slate-50 text-xs sm:text-sm font-banner-malayalam leading-relaxed"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Payment Screenshot WhatsApp Template
+                </label>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setScreenshotTemplate(DEFAULT_PORTAL_SCREENSHOT_TEMPLATE)}
+                    className="text-[11px] font-bold text-blue-600 hover:underline"
+                  >
+                    Use Default
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={6}
+                disabled={!canEdit}
+                value={screenshotTemplate}
+                onChange={(e) => setScreenshotTemplate(e.target.value)}
+                className="w-full p-3 rounded-2xl border border-slate-200 disabled:bg-slate-50 text-xs font-banner-malayalam leading-relaxed"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Placeholders: <code>{'{{serial_number}}'}</code>, <code>{'{{member_name}}'}</code>,{' '}
+                <code>{'{{month_label}}'}</code>, <code>{'{{mobile_number}}'}</code>
+              </p>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Loan Application WhatsApp Template
+                </label>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setLoanApplyTemplate(DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE)}
+                    className="text-[11px] font-bold text-blue-600 hover:underline"
+                  >
+                    Use Default
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={6}
+                disabled={!canEdit}
+                value={loanApplyTemplate}
+                onChange={(e) => setLoanApplyTemplate(e.target.value)}
+                className="w-full p-3 rounded-2xl border border-slate-200 disabled:bg-slate-50 text-xs font-banner-malayalam leading-relaxed"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                Placeholders: <code>{'{{serial_number}}'}</code>, <code>{'{{member_name}}'}</code>,{' '}
+                <code>{'{{mobile_number}}'}</code>
+              </p>
+            </div>
+          </div>
+
+          {canEdit && (
+            <button
+              type="submit"
+              disabled={savingTemplates}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold"
+            >
+              {savingTemplates ? 'Saving...' : 'Save Rules & Templates'}
+            </button>
+          )}
         </div>
       </form>
 

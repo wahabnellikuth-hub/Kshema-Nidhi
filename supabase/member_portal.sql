@@ -13,6 +13,12 @@ alter table public.organisation_settings
   add column if not exists member_portal_upi_id text;
 alter table public.organisation_settings
   add column if not exists member_portal_whatsapp text;
+alter table public.organisation_settings
+  add column if not exists member_portal_loan_rules text;
+alter table public.organisation_settings
+  add column if not exists member_portal_screenshot_template text;
+alter table public.organisation_settings
+  add column if not exists member_portal_loan_apply_template text;
 
 -- 1b. Member Notifications (posted by admins/organisers, shown in Member Portal)
 create table if not exists public.member_notifications (
@@ -154,7 +160,10 @@ begin
     loan_cooldown_months,
     member_portal_qr_url,
     member_portal_upi_id,
-    member_portal_whatsapp
+    member_portal_whatsapp,
+    member_portal_loan_rules,
+    member_portal_screenshot_template,
+    member_portal_loan_apply_template
     into v_settings
     from public.organisation_settings
    where id = 1;
@@ -314,7 +323,10 @@ grant execute on function public.admin_reset_member_password(text) to authentica
 create or replace function public.update_member_portal_settings(
   p_qr_url text default null,
   p_upi_id text default null,
-  p_whatsapp text default null
+  p_whatsapp text default null,
+  p_loan_rules text default null,
+  p_screenshot_template text default null,
+  p_loan_apply_template text default null
 )
 returns jsonb
 language plpgsql
@@ -330,6 +342,9 @@ begin
      set member_portal_qr_url = nullif(trim(coalesce(p_qr_url, '')), ''),
          member_portal_upi_id = nullif(trim(coalesce(p_upi_id, '')), ''),
          member_portal_whatsapp = nullif(trim(coalesce(p_whatsapp, '')), ''),
+         member_portal_loan_rules = nullif(trim(coalesce(p_loan_rules, '')), ''),
+         member_portal_screenshot_template = nullif(trim(coalesce(p_screenshot_template, '')), ''),
+         member_portal_loan_apply_template = nullif(trim(coalesce(p_loan_apply_template, '')), ''),
          updated_at = now(),
          updated_by = private.current_organiser_id()
    where id = 1;
@@ -338,8 +353,8 @@ begin
 end;
 $$;
 
-revoke all on function public.update_member_portal_settings(text, text, text) from public, anon;
-grant execute on function public.update_member_portal_settings(text, text, text) to authenticated;
+revoke all on function public.update_member_portal_settings(text, text, text, text, text, text) from public, anon;
+grant execute on function public.update_member_portal_settings(text, text, text, text, text, text) to authenticated;
 
 -- 7. RPC: Toggle Loan Management (Super Admin & Organiser)
 create or replace function public.set_loan_management_enabled(
