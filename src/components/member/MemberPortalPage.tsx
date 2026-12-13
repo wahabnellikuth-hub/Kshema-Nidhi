@@ -192,7 +192,7 @@ export function MemberPortalPage() {
     };
     setSavedCreds(creds);
     try {
-      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(creds));
+      window.localStorage.setItem(SESSION_KEY, JSON.stringify(creds));
     } catch {
       // Ignore storage errors
     }
@@ -226,10 +226,12 @@ export function MemberPortalPage() {
     };
   }, []);
 
-  // Restore session from sessionStorage once on mount
+  // Restore persistent session from localStorage on mount (stays signed in until Sign Out)
   React.useEffect(() => {
     try {
-      const raw = window.sessionStorage.getItem(SESSION_KEY);
+      const raw =
+        window.localStorage.getItem(SESSION_KEY) ??
+        window.sessionStorage.getItem(SESSION_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as StoredMemberSession;
       if (parsed?.phone && parsed?.password) {
@@ -301,7 +303,7 @@ export function MemberPortalPage() {
       const next = { ...savedCreds, activeMemberId: memberId };
       setSavedCreds(next);
       try {
-        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+        window.localStorage.setItem(SESSION_KEY, JSON.stringify(next));
       } catch {
         // Ignore
       }
@@ -317,6 +319,7 @@ export function MemberPortalPage() {
     setDrawerOpen(false);
     setSwitcherOpen(false);
     try {
+      window.localStorage.removeItem(SESSION_KEY);
       window.sessionStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignore
@@ -357,7 +360,7 @@ export function MemberPortalPage() {
       const updatedCreds = { ...savedCreds, password: newPw };
       setSavedCreds(updatedCreds);
       try {
-        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(updatedCreds));
+        window.localStorage.setItem(SESSION_KEY, JSON.stringify(updatedCreds));
       } catch {
         // Ignore
       }
@@ -674,19 +677,19 @@ export function MemberPortalPage() {
     return `${iosSchemeMap[app]}?${query}`;
   };
 
-  const handleLaunchUpiApp = (
-    app: 'generic' | 'gpay' | 'phonepe' | 'paytm',
-    appName: string
-  ) => {
+  const handleLaunchUpiApp = (appName: string) => {
     setUpiFallbackTip(null);
-    const url = buildUpiAppUrl(app);
-    window.location.href = url;
+
+    // Copy UPI ID automatically so if the app blocks P2P web intents, user can paste immediately
+    if (upiId && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(upiId).catch(() => {});
+    }
 
     // Fallback hint if browser stays in foreground (e.g. desktop or app not installed)
     const timer = window.setTimeout(() => {
       if (document.visibilityState === 'visible') {
         setUpiFallbackTip(
-          `If ${appName} didn't load the account automatically, tap "Show QR Code" or copy the UPI ID above to pay directly.`
+          `If ${appName} didn't load the account automatically, your UPI ID is copied — paste it in ${appName} or tap "Show QR Code".`
         );
       }
     }, 1500);
@@ -1429,28 +1432,28 @@ export function MemberPortalPage() {
                       </div>
 
                       <div className="space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => handleLaunchUpiApp('generic', 'your UPI app')}
+                        <a
+                          href={buildUpiAppUrl('generic')}
+                          onClick={() => handleLaunchUpiApp('your UPI app')}
                           className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
                         >
                           <Smartphone className="w-4 h-4" />
                           Open UPI App to Pay
-                        </button>
+                        </a>
                         <div className="grid grid-cols-3 gap-2">
                           {[
                             { label: 'GPay', app: 'gpay' as const },
                             { label: 'PhonePe', app: 'phonepe' as const },
                             { label: 'Paytm', app: 'paytm' as const },
                           ].map((item) => (
-                            <button
+                            <a
                               key={item.label}
-                              type="button"
-                              onClick={() => handleLaunchUpiApp(item.app, item.label)}
+                              href={buildUpiAppUrl(item.app)}
+                              onClick={() => handleLaunchUpiApp(item.label)}
                               className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition-colors"
                             >
                               {item.label}
-                            </button>
+                            </a>
                           ))}
                         </div>
                         {upiFallbackTip && (
