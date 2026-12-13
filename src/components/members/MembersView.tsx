@@ -11,6 +11,9 @@ import {
   Coins,
   SlidersHorizontal,
   X,
+  Calendar,
+  CheckSquare,
+  Square,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type {
@@ -51,6 +54,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
     settings,
     loanManagementEnabled,
     canEdit,
+    bulkUpdateJoiningDate,
     showToast,
   } = useApp();
 
@@ -64,6 +68,10 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [assignLoanMode, setAssignLoanMode] = useState(false);
+  const [bulkDateMode, setBulkDateMode] = useState(false);
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [bulkJoiningDate, setBulkJoiningDate] = useState('');
+  const [savingBulkDate, setSavingBulkDate] = useState(false);
   const [loanModalMember, setLoanModalMember] = useState<Member | null>(null);
   const [viewingLoanMember, setViewingLoanMember] = useState<Member | null>(null);
   const [recordingLoanState, setRecordingLoanState] = useState<{
@@ -199,6 +207,22 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
               >
                 <FileUp className="w-4 h-4" />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkDateMode((prev) => !prev);
+                  setSelectedMemberIds([]);
+                }}
+                title="Bulk edit joining date"
+                className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border shadow-2xs transition-colors ${
+                  bulkDateMode
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                <Calendar className="w-4 h-4" />
+                {bulkDateMode ? 'Done Dates' : 'Joining Date'}
+              </button>
               {loanManagementEnabled && (
                 <button
                   type="button"
@@ -228,6 +252,62 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
           )}
         </div>
       </div>
+
+      {/* Bulk Joining Date Bar */}
+      {canEdit && bulkDateMode && (
+        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold text-blue-950">
+              {selectedMemberIds.length} selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedMemberIds(filteredStatuses.map((s) => s.member.id))}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-bold"
+            >
+              Select All ({filteredStatuses.length})
+            </button>
+            {selectedMemberIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedMemberIds([])}
+                className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-xs font-bold text-blue-950">New Joining Date:</label>
+            <input
+              type="date"
+              value={bulkJoiningDate}
+              onChange={(e) => setBulkJoiningDate(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-blue-200 bg-white text-xs font-bold text-slate-800"
+            />
+            <button
+              type="button"
+              disabled={savingBulkDate || selectedMemberIds.length === 0 || !bulkJoiningDate}
+              onClick={async () => {
+                setSavingBulkDate(true);
+                try {
+                  const ok = await bulkUpdateJoiningDate(selectedMemberIds, bulkJoiningDate);
+                  if (ok) {
+                    setSelectedMemberIds([]);
+                    setBulkDateMode(false);
+                  }
+                } finally {
+                  setSavingBulkDate(false);
+                }
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold"
+            >
+              {savingBulkDate ? 'Applying...' : 'Apply Joining Date'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {assignLoanMode && loanManagementEnabled && canEdit && (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-900">
@@ -485,6 +565,26 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
+                    {bulkDateMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedMemberIds((prev) =>
+                            prev.includes(member.id)
+                              ? prev.filter((id) => id !== member.id)
+                              : [...prev, member.id]
+                          )
+                        }
+                        aria-label={`Select ${member.full_name}`}
+                        className="mt-0.5 text-blue-600 hover:text-blue-800 shrink-0"
+                      >
+                        {selectedMemberIds.includes(member.id) ? (
+                          <CheckSquare className="w-5 h-5" />
+                        ) : (
+                          <Square className="w-5 h-5 text-slate-400" />
+                        )}
+                      </button>
+                    )}
                     <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-800 font-extrabold text-xs border border-blue-100 shrink-0 tabular-nums">
                       #{member.serial_number}
                     </span>

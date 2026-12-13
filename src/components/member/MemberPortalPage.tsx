@@ -143,6 +143,7 @@ export function MemberPortalPage() {
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [showQrCode, setShowQrCode] = useState(false);
+  const [upiFallbackTip, setUpiFallbackTip] = useState<string | null>(null);
   const [profilePhotos, setProfilePhotos] = useState<Record<string, string>>({});
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [seenNotifTs, setSeenNotifTs] = useState<number>(0);
@@ -256,6 +257,32 @@ export function MemberPortalPage() {
       setLoginBusy(false);
     }
   };
+
+  // Automatic background sync every 15s and when app returns to foreground
+  React.useEffect(() => {
+    if (!savedCreds) return;
+
+    const silentRefresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      void callLogin(savedCreds.phone, savedCreds.password, activeMemberId);
+    };
+
+    const intervalId = window.setInterval(silentRefresh, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') silentRefresh();
+    };
+    const onFocus = () => silentRefresh();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedCreds?.phone, savedCreds?.password, activeMemberId]);
 
   const handleRefresh = async () => {
     if (!savedCreds) return;
@@ -533,7 +560,19 @@ export function MemberPortalPage() {
 
   const historyRows = useMemo(() => {
     if (!activeMember) return [];
-    const periodList = listPeriodsFromStart(current.year, current.month).reverse();
+    const hasJoiningDate = Boolean(activeMember.registration_date);
+    let joinPeriodKey = '2026-01';
+    if (activeMember.registration_date) {
+      const reg = new Date(activeMember.registration_date);
+      if (!Number.isNaN(reg.getTime())) {
+        joinPeriodKey = getPeriodKey(reg.getFullYear(), reg.getMonth() + 1);
+      }
+    }
+
+    const periodList = listPeriodsFromStart(current.year, current.month)
+      .filter((entry) => getPeriodKey(entry.year, entry.month) >= joinPeriodKey)
+      .reverse();
+
     return periodList.map((entry) => {
       const key = getPeriodKey(entry.year, entry.month);
       const period = monthlyPeriods.find((p) => p.period_key === key);
@@ -544,33 +583,82 @@ export function MemberPortalPage() {
           )
         : [];
       const paid = pays.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+      // If joining date is set, treat prior months (before current month) with no pending arrears as Paid on time
+      const isPriorMonthSettledByJoiningDate =
+        hasJoiningDate && key < currentPeriodKey && paid === 0;
+
+      const status =
+        paid >= expected || isPriorMonthSettledByJoiningDate
+          ? 'paid'
+          : paid > 0
+            ? 'partial'
+            : 'pending';
+
       return {
         key,
         label: getMonthLabel(entry.year, entry.month),
         expected,
         paid,
-        status: paid >= expected ? 'paid' : paid > 0 ? 'partial' : 'pending',
+        status,
+        settledOnTime: isPriorMonthSettledByJoiningDate,
         latestDate: pays[0]?.payment_date ?? null,
         modes: [...new Set(pays.map((p) => p.payment_mode))].join(', '),
       };
     });
-  }, [activeMember, current.month, current.year, memberPayments, monthlyPeriods, portalSettings?.default_minimum_contribution]);
+  }, [activeMember, current.month, current.year, currentPeriodKey, memberPayments, monthlyPeriods, portalSettings?.default_minimum_contribution]);
 
   const upiId = portalSettings?.member_portal_upi_id?.trim() ?? '';
   const qrUrl = portalSettings?.member_portal_qr_url?.trim() ?? '';
   const adminWhatsApp = portalSettings?.member_portal_whatsapp?.trim() ?? '';
   const orgName = portalSettings?.organisation_name ?? 'CHUNDAMANNA MAHALLU KSHEMANIDHI';
+  const payeeName = portalSettings?.member_portal_payee_name?.trim() || orgName;
 
+  const resolveTemplate = (template: string) => {
+    if (!activeMember) return template;
+    return template
+      .replaceAll('{{serial_number}}', activeMember.serial_number)
+      .replaceAll('{{member_name}}', activeMember.full_name)
+      .replaceAll('{{month_label}}', currentMonthLabel)
+      .replaceAll('{{mobile_number}}', activeMember.mobile_number);
+  };
+
+  // Standard UPI payment intent without fixed amount (uses %20 encoding for spaces so Android/iOS UPI apps decode cleanly)
   const buildUpiUrl = (schemePrefix = 'upi://pay') => {
-    const params = new URLSearchParams({
-      pa: upiId,
-      pn: orgName.slice(0, 40),
-      cu: 'INR',
-      tn: activeMember
-        ? `Kshemanidhi #${activeMember.serial_number} ${currentMonthLabel}`
-        : `Kshemanidhi ${currentMonthLabel}`,
-    });
-    return `${schemePrefix}?${params.toString()}`;
+    const rawNote =
+      portalSettings?.member_portal_payment_note?.trim() ||
+      'Kshemanidhi #{{serial_number}} {{month_label}}';
+    const note = resolveTemplate(rawNote).slice(0, 50);
+    const query = [
+      `pa=${encodeURIComponent(upiId)}`,
+      `pn=${encodeURIComponent(payeeName.slice(0, 50))}`,
+      `cu=INR`,
+      `tn=${encodeURIComponent(note)}`,
+    ].join('&');
+    return `${schemePrefix}?${query}`;
+  };
+
+  const handleLaunchUpiApp = (schemePrefix: string, appName: string) => {
+    setUpiFallbackTip(null);
+    const url = buildUpiUrl(schemePrefix);
+    window.location.href = url;
+
+    // Fallback hint if browser stays in foreground (e.g. desktop or app not installed)
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        setUpiFallbackTip(
+          `If ${appName} didn't open automatically, tap "Show QR Code" or copy the UPI ID above to pay directly.`
+        );
+      }
+    }, 1500);
+
+    const clearOnHide = () => {
+      if (document.visibilityState === 'hidden') {
+        window.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', clearOnHide);
+      }
+    };
+    document.addEventListener('visibilitychange', clearOnHide);
   };
 
   const handleCopyUpi = async () => {
@@ -584,21 +672,12 @@ export function MemberPortalPage() {
     }
   };
 
-  const resolveTemplate = (template: string) => {
-    if (!activeMember) return template;
-    return template
-      .replaceAll('{{serial_number}}', activeMember.serial_number)
-      .replaceAll('{{member_name}}', activeMember.full_name)
-      .replaceAll('{{month_label}}', currentMonthLabel)
-      .replaceAll('{{mobile_number}}', activeMember.mobile_number);
-  };
-
   const openWhatsAppScreenshot = () => {
     if (!adminWhatsApp || !activeMember) return;
     const phone = formatWhatsAppNumber(adminWhatsApp);
     const rawTemplate =
       portalSettings?.member_portal_screenshot_template?.trim() ||
-      `Assalamu Alaikum,\nI have paid my Kshemanidhi subscription for {{month_label}}.\n\nSerial No: #{{serial_number}}\nName: {{member_name}}\n\nPlease find the payment screenshot attached for verification.`;
+      `അസ്സലാമു അലൈക്കും,\n{{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ അടച്ചിട്ടുണ്ട്.\n\nസീരിയൽ നമ്പർ: #{{serial_number}}\nപേര്: {{member_name}}\n\nപരിശോധനയ്ക്കായി പേയ്‌മെന്റ് സ്ക്രീൻഷോട്ട് ഇതോടൊപ്പം അയക്കുന്നു.`;
     const msg = encodeURIComponent(resolveTemplate(rawTemplate));
     window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
@@ -608,7 +687,7 @@ export function MemberPortalPage() {
     const phone = formatWhatsAppNumber(adminWhatsApp);
     const rawTemplate =
       portalSettings?.member_portal_loan_apply_template?.trim() ||
-      `Assalamu Alaikum,\nI would like to apply for an Interest-Free Loan under Kshemanidhi.\n\nSerial No: #{{serial_number}}\nName: {{member_name}}\nMobile: {{mobile_number}}`;
+      `അസ്സലാമു അലൈക്കും,\nക്ഷേമനിധി പലിശരഹിത വായ്പയ്ക്ക് അപേക്ഷിക്കാൻ ആഗ്രഹിക്കുന്നു.\n\nസീരിയൽ നമ്പർ: #{{serial_number}}\nപേര്: {{member_name}}\nമൊബൈൽ: {{mobile_number}}`;
     const msg = encodeURIComponent(resolveTemplate(rawTemplate));
     window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
@@ -1311,28 +1390,35 @@ export function MemberPortalPage() {
                       </div>
 
                       <div className="space-y-2">
-                        <a
-                          href={buildUpiUrl('upi://pay')}
+                        <button
+                          type="button"
+                          onClick={() => handleLaunchUpiApp('upi://pay', 'your UPI app')}
                           className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
                         >
                           <Smartphone className="w-4 h-4" />
                           Open UPI App to Pay
-                        </a>
+                        </button>
                         <div className="grid grid-cols-3 gap-2">
                           {[
-                            { label: 'GPay', href: buildUpiUrl('tez://upi/pay') },
-                            { label: 'PhonePe', href: buildUpiUrl('phonepe://pay') },
-                            { label: 'Paytm', href: buildUpiUrl('paytmmp://pay') },
+                            { label: 'GPay', scheme: 'tez://upi/pay' },
+                            { label: 'PhonePe', scheme: 'phonepe://pay' },
+                            { label: 'Paytm', scheme: 'paytmmp://pay' },
                           ].map((app) => (
-                            <a
+                            <button
                               key={app.label}
-                              href={app.href}
+                              type="button"
+                              onClick={() => handleLaunchUpiApp(app.scheme, app.label)}
                               className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition-colors"
                             >
                               {app.label}
-                            </a>
+                            </button>
                           ))}
                         </div>
+                        {upiFallbackTip && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+                            {upiFallbackTip}
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
@@ -1376,7 +1462,9 @@ export function MemberPortalPage() {
                     <div className="text-[11px] text-slate-500">
                       {row.paid > 0
                         ? `Paid ${formatINR(row.paid)}${row.modes ? ` • ${row.modes}` : ''}${row.latestDate ? ` • ${formatDate(row.latestDate)}` : ''}`
-                        : `Minimum due ${formatINR(row.expected)}`}
+                        : row.settledOnTime
+                          ? 'Paid on time'
+                          : `Minimum due ${formatINR(row.expected)}`}
                     </div>
                   </div>
                   <span
@@ -1778,10 +1866,10 @@ export function MemberPortalPage() {
       {/* Loan Rules Modal */}
       {rulesModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]">
-          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden font-banner-malayalam">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-slate-900">
-                Loan Eligibility & Rules
+              <h3 className="text-base font-bold text-slate-900">
+                വായ്പാ നിബന്ധനകളും വ്യവസ്ഥകളും
               </h3>
               <button
                 type="button"
@@ -1801,43 +1889,45 @@ export function MemberPortalPage() {
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>
-                      Standard interest-free loan amount:{' '}
+                      പലിശരഹിത വായ്പാ തുക:{' '}
                       <strong>{formatINR(portalSettings?.default_loan_amount ?? 10000)}</strong>
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>
-                      Repayment duration:{' '}
-                      <strong>{portalSettings?.default_loan_months ?? 10} monthly installments</strong>{' '}
-                      (
+                      തിരിച്ചടവ് കാലാവധി:{' '}
+                      <strong>{portalSettings?.default_loan_months ?? 10} മാസത്തെ തവണകൾ</strong>{' '}
+                      (മാസം{' '}
                       {formatINR(
                         Math.ceil(
                           (portalSettings?.default_loan_amount ?? 10000) /
                             Math.max(1, portalSettings?.default_loan_months ?? 10)
                         )
-                      )}
-                      /month)
+                      )}{' '}
+                      വീതം)
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>
-                      Minimum active membership required:{' '}
-                      <strong>{portalSettings?.loan_eligibility_months ?? 4} months</strong>
+                      വായ്പയ്ക്ക് അപേക്ഷിക്കാൻ കുറഞ്ഞത്{' '}
+                      <strong>{portalSettings?.loan_eligibility_months ?? 4} മാസം</strong> സജീവ
+                      അംഗത്വം ഉണ്ടായിരിക്കണം.
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>
-                      Waiting period after completing a previous loan:{' '}
-                      <strong>{portalSettings?.loan_cooldown_months ?? 3} months</strong>
+                      മുൻപെടുത്ത വായ്പ പൂർണ്ണമായി തിരിച്ചടച്ചതിന് ശേഷം{' '}
+                      <strong>{portalSettings?.loan_cooldown_months ?? 3} മാസത്തെ</strong> ഇടവേള
+                      ആവശ്യമാണ്.
                     </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>
-                      Regular monthly വരിസംഖ്യ contributions must be up to date for loan approval.
+                      വായ്പ ലഭിക്കുന്നതിന് മാസവരിസംഖ്യ കൃത്യമായി അടച്ചിരിക്കണം.
                     </span>
                   </li>
                 </ul>

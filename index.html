@@ -6,20 +6,29 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#1e40af" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Kshemanidhi" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      (function () {
+        var isMember = window.location.pathname.indexOf('/member') === 0 &&
+          window.location.pathname.indexOf('/members-portal') !== 0 &&
+          window.location.pathname.indexOf('/members') !== 0;
+        document.write(
+          '<meta name="theme-color" content="' + (isMember ? '#0f766e' : '#1e40af') + '" />' +
+          '<meta name="apple-mobile-web-app-title" content="' + (isMember ? 'KM Member' : 'Kshemanidhi') + '" />' +
+          '<link rel="manifest" href="' + (isMember ? '/manifest-member.webmanifest' : '/manifest.webmanifest') + '" />' +
+          '<title>' + (isMember ? 'Kshemanidhi Members Portal' : 'Chundamanna Mahallu Kshemanidhi') + '</title>'
+        );
+      })();
+    </script>
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta
       name="description"
-      content="Chundamanna Mahallu Kshemanidhi — Collective welfare contribution management system established April 2026."
+      content="Chundamanna Mahallu Kshemanidhi — Collective welfare contribution management system."
     />
-    <title>Chundamanna Mahallu Kshemanidhi</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

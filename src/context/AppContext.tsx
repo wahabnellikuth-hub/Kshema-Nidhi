@@ -84,6 +84,7 @@ interface AppContextValue {
   bulkImportMembers: (
     rows: Array<{ serial_number: string; full_name: string; mobile_number: string }>
   ) => Promise<{ imported: number; failed: number }>;
+  bulkUpdateJoiningDate: (memberIds: string[], registrationDate: string) => Promise<boolean>;
   recordPayment: (input: {
     member_id: string;
     year: number;
@@ -149,6 +150,8 @@ interface AppContextValue {
         | 'member_portal_loan_rules'
         | 'member_portal_screenshot_template'
         | 'member_portal_loan_apply_template'
+        | 'member_portal_payee_name'
+        | 'member_portal_payment_note'
       >
     >
   ) => Promise<boolean>;
@@ -194,6 +197,8 @@ interface AppContextValue {
     member_portal_loan_rules?: string | null;
     member_portal_screenshot_template?: string | null;
     member_portal_loan_apply_template?: string | null;
+    member_portal_payee_name?: string | null;
+    member_portal_payment_note?: string | null;
   }) => Promise<boolean>;
   setLoanManagementEnabled: (enabled: boolean) => Promise<boolean>;
   uploadBrandingImage: (file: File, kind: 'logo' | 'banner' | 'qr') => Promise<string | null>;
@@ -248,6 +253,8 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   member_portal_loan_rules: null,
   member_portal_screenshot_template: null,
   member_portal_loan_apply_template: null,
+  member_portal_payee_name: null,
+  member_portal_payment_note: null,
   updated_at: new Date().toISOString(),
   updated_by: null,
 };
@@ -800,6 +807,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const bulkUpdateJoiningDate = useCallback(
+    async (memberIds: string[], registrationDate: string) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to update joining dates.');
+        return false;
+      }
+      if (memberIds.length === 0 || !registrationDate) {
+        showToast('error', 'Select at least one member and a valid joining date.');
+        return false;
+      }
+
+      for (let i = 0; i < memberIds.length; i += 200) {
+        const chunk = memberIds.slice(i, i + 200);
+        const { error } = await supabase
+          .from('members')
+          .update({ registration_date: registrationDate })
+          .in('id', chunk);
+
+        if (error) {
+          showToast('error', error.message);
+          return false;
+        }
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'bulk_joining_date_updated',
+        entity_type: 'member',
+        summary: `Updated joining date to ${registrationDate} for ${memberIds.length} member(s)`,
+        new_data: { registration_date: registrationDate, count: memberIds.length },
+      });
+
+      await refreshAllData();
+      showToast('success', `Updated joining date for ${memberIds.length} member(s).`);
+      return true;
+    },
+    [canEdit, currentOrganiser, refreshAllData, showToast, writeActivityLog]
+  );
+
   const deleteMember = useCallback(
     async (memberId: string) => {
       if (!supabase || !canEdit || !currentOrganiser) {
@@ -1303,6 +1349,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'member_portal_loan_rules'
           | 'member_portal_screenshot_template'
           | 'member_portal_loan_apply_template'
+          | 'member_portal_payee_name'
+          | 'member_portal_payment_note'
         >
       >
     ) => {
@@ -2054,6 +2102,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       member_portal_loan_rules?: string | null;
       member_portal_screenshot_template?: string | null;
       member_portal_loan_apply_template?: string | null;
+      member_portal_payee_name?: string | null;
+      member_portal_payment_note?: string | null;
     }) => {
       if (!supabase || !canEdit || !currentOrganiser) {
         showToast('error', 'Only Super Admins or Organisers can update Member Portal settings.');
@@ -2071,6 +2121,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         p_loan_rules: input.member_portal_loan_rules ?? null,
         p_screenshot_template: input.member_portal_screenshot_template ?? null,
         p_loan_apply_template: input.member_portal_loan_apply_template ?? null,
+        p_payee_name: input.member_portal_payee_name ?? null,
+        p_payment_note: input.member_portal_payment_note ?? null,
       });
 
       if (error) {
@@ -2520,6 +2572,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateMember,
     deleteMember,
     bulkImportMembers,
+    bulkUpdateJoiningDate,
     recordPayment,
     recordAdvancePayments,
     verifyPayment,

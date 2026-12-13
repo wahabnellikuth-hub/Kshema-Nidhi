@@ -21,20 +21,26 @@ import { supabase } from '../../lib/supabase';
 import type { MemberNotification } from '../../types/database';
 import { formatDateTime, normalizeMobileNumber } from '../../utils/formatters';
 
-export const DEFAULT_PORTAL_SCREENSHOT_TEMPLATE = `Assalamu Alaikum,
-I have paid my Kshemanidhi subscription for {{month_label}}.
+export const DEFAULT_PORTAL_SCREENSHOT_TEMPLATE = `അസ്സലാമു അലൈക്കും,
+{{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ അടച്ചിട്ടുണ്ട്.
 
-Serial No: #{{serial_number}}
-Name: {{member_name}}
+സീരിയൽ നമ്പർ: #{{serial_number}}
+പേര്: {{member_name}}
 
-Please find the payment screenshot attached for verification.`;
+പരിശോധനയ്ക്കായി പേയ്‌മെന്റ് സ്ക്രീൻഷോട്ട് ഇതോടൊപ്പം അയക്കുന്നു.`;
 
-export const DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE = `Assalamu Alaikum,
-I would like to apply for an Interest-Free Loan under Kshemanidhi.
+export const DEFAULT_PORTAL_LOAN_APPLY_TEMPLATE = `അസ്സലാമു അലൈക്കും,
+ക്ഷേമനിധി പലിശരഹിത വായ്പയ്ക്ക് അപേക്ഷിക്കാൻ ആഗ്രഹിക്കുന്നു.
 
-Serial No: #{{serial_number}}
-Name: {{member_name}}
-Mobile: {{mobile_number}}`;
+സീരിയൽ നമ്പർ: #{{serial_number}}
+പേര്: {{member_name}}
+മൊബൈൽ: {{mobile_number}}`;
+
+export const DEFAULT_PORTAL_LOAN_RULES_TEMPLATE = `• പലിശരഹിത വായ്പാ തുക: ₹10,000
+• തിരിച്ചടവ് കാലാവധി: 10 മാസത്തെ തവണകൾ (മാസം ₹1,000 വീതം)
+• വായ്പയ്ക്ക് അപേക്ഷിക്കാൻ കുറഞ്ഞത് 4 മാസം സജീവ അംഗത്വം ഉണ്ടായിരിക്കണം.
+• മുൻപെടുത്ത വായ്പ പൂർണ്ണമായി തിരിച്ചടച്ചതിന് ശേഷം 3 മാസത്തെ ഇടവേള ആവശ്യമാണ്.
+• വായ്പ ലഭിക്കുന്നതിന് മാസവരിസംഖ്യ കൃത്യമായി അടച്ചിരിക്കണം.`;
 
 export function MembersPortalAdminPage() {
   const navigate = useNavigate();
@@ -51,6 +57,8 @@ export function MembersPortalAdminPage() {
 
   const [qrUrl, setQrUrl] = useState(settings.member_portal_qr_url ?? '');
   const [upiId, setUpiId] = useState(settings.member_portal_upi_id ?? '');
+  const [payeeName, setPayeeName] = useState(settings.member_portal_payee_name ?? '');
+  const [paymentNote, setPaymentNote] = useState(settings.member_portal_payment_note ?? '');
   const [whatsapp, setWhatsapp] = useState(settings.member_portal_whatsapp ?? '');
   const [loanRules, setLoanRules] = useState(settings.member_portal_loan_rules ?? '');
   const [screenshotTemplate, setScreenshotTemplate] = useState(
@@ -156,6 +164,8 @@ export function MembersPortalAdminPage() {
   useEffect(() => {
     setQrUrl(settings.member_portal_qr_url ?? '');
     setUpiId(settings.member_portal_upi_id ?? '');
+    setPayeeName(settings.member_portal_payee_name ?? '');
+    setPaymentNote(settings.member_portal_payment_note ?? '');
     setWhatsapp(settings.member_portal_whatsapp ?? '');
     setLoanRules(settings.member_portal_loan_rules ?? '');
     setScreenshotTemplate(
@@ -167,6 +177,8 @@ export function MembersPortalAdminPage() {
   }, [
     settings.member_portal_qr_url,
     settings.member_portal_upi_id,
+    settings.member_portal_payee_name,
+    settings.member_portal_payment_note,
     settings.member_portal_whatsapp,
     settings.member_portal_loan_rules,
     settings.member_portal_screenshot_template,
@@ -191,6 +203,8 @@ export function MembersPortalAdminPage() {
     member_portal_qr_url:
       overrideQr !== undefined ? overrideQr : qrUrl.trim() || null,
     member_portal_upi_id: upiId.trim() || null,
+    member_portal_payee_name: payeeName.trim() || null,
+    member_portal_payment_note: paymentNote.trim() || null,
     member_portal_whatsapp: whatsapp.trim() ? normalizeMobileNumber(whatsapp) : null,
     member_portal_loan_rules: loanRules.trim() || null,
     member_portal_screenshot_template: screenshotTemplate.trim() || null,
@@ -433,6 +447,41 @@ export function MembersPortalAdminPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Account-Holder / Payee Name (UPI Display Name)
+              </label>
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={payeeName}
+                onChange={(e) => setPayeeName(e.target.value)}
+                placeholder={settings.organisation_name}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 disabled:bg-slate-50 text-sm"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Shown as the recipient name inside UPI apps (defaults to organisation name if blank).
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                UPI Payment Description / Note
+              </label>
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={paymentNote}
+                onChange={(e) => setPaymentNote(e.target.value)}
+                placeholder="Kshemanidhi #{{serial_number}} {{month_label}}"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 disabled:bg-slate-50 text-sm"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Placeholders: <code>{'{{serial_number}}'}</code>, <code>{'{{member_name}}'}</code>,{' '}
+                <code>{'{{month_label}}'}</code>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Admin WhatsApp Number
               </label>
               <div className="relative">
@@ -485,15 +534,26 @@ export function MembersPortalAdminPage() {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Apply for Loan — Rules Text (Malayalam / English)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Apply for Loan — Rules Text (Malayalam / English)
+              </label>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setLoanRules(DEFAULT_PORTAL_LOAN_RULES_TEMPLATE)}
+                  className="text-[11px] font-bold text-blue-600 hover:underline"
+                >
+                  Use Default Malayalam
+                </button>
+              )}
+            </div>
             <textarea
               rows={5}
               disabled={!canEdit}
               value={loanRules}
               onChange={(e) => setLoanRules(e.target.value)}
-              placeholder="Leave empty to show the automatic rules from Organisation Config, or write your custom rules here (one rule per line)..."
+              placeholder="ഒഴിച്ചിട്ടാൽ സിസ്റ്റത്തിലെ വ്യവസ്ഥകൾ മലയാളത്തിൽ കാണിക്കും. സ്വന്തം വ്യവസ്ഥകൾ ചേർക്കാൻ ഇവിടെ എഴുതുക..."
               className="w-full p-3 rounded-2xl border border-slate-200 disabled:bg-slate-50 text-xs sm:text-sm font-banner-malayalam leading-relaxed"
             />
           </div>
