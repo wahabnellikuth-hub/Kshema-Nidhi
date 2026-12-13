@@ -623,31 +623,70 @@ export function MemberPortalPage() {
       .replaceAll('{{mobile_number}}', activeMember.mobile_number);
   };
 
-  // Standard UPI payment intent without fixed amount (uses %20 encoding for spaces so Android/iOS UPI apps decode cleanly)
-  const buildUpiUrl = (schemePrefix = 'upi://pay') => {
+  // Standard UPI payment intent without fixed amount (uses %20 encoding & clean characters so Android/iOS UPI apps decode reliably)
+  const buildUpiQuery = () => {
     const rawNote =
       portalSettings?.member_portal_payment_note?.trim() ||
-      'Kshemanidhi #{{serial_number}} {{month_label}}';
-    const note = resolveTemplate(rawNote).slice(0, 50);
-    const query = [
+      'Kshemanidhi {{serial_number}} {{month_label}}';
+    const cleanPayee = payeeName
+      .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+    const cleanNote = resolveTemplate(rawNote)
+      .replace(/#/g, '')
+      .replace(/[^a-zA-Z0-9 ._-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 50);
+
+    return [
       `pa=${encodeURIComponent(upiId)}`,
-      `pn=${encodeURIComponent(payeeName.slice(0, 50))}`,
+      `pn=${encodeURIComponent(cleanPayee || 'Kshemanidhi')}`,
+      `tn=${encodeURIComponent(cleanNote || 'Kshemanidhi')}`,
       `cu=INR`,
-      `tn=${encodeURIComponent(note)}`,
     ].join('&');
-    return `${schemePrefix}?${query}`;
   };
 
-  const handleLaunchUpiApp = (schemePrefix: string, appName: string) => {
+  const buildUpiAppUrl = (app: 'generic' | 'gpay' | 'phonepe' | 'paytm') => {
+    const query = buildUpiQuery();
+    const isAndroid =
+      typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
+    if (app === 'generic') {
+      return `upi://pay?${query}`;
+    }
+
+    if (isAndroid) {
+      const pkgMap = {
+        gpay: 'com.google.android.apps.nbu.paisa.user',
+        phonepe: 'com.phonepe.app',
+        paytm: 'net.one97.paytm',
+      };
+      return `intent://pay?${query}#Intent;scheme=upi;package=${pkgMap[app]};end`;
+    }
+
+    const iosSchemeMap = {
+      gpay: 'tez://upi/pay',
+      phonepe: 'phonepe://pay',
+      paytm: 'paytmmp://pay',
+    };
+    return `${iosSchemeMap[app]}?${query}`;
+  };
+
+  const handleLaunchUpiApp = (
+    app: 'generic' | 'gpay' | 'phonepe' | 'paytm',
+    appName: string
+  ) => {
     setUpiFallbackTip(null);
-    const url = buildUpiUrl(schemePrefix);
+    const url = buildUpiAppUrl(app);
     window.location.href = url;
 
     // Fallback hint if browser stays in foreground (e.g. desktop or app not installed)
     const timer = window.setTimeout(() => {
       if (document.visibilityState === 'visible') {
         setUpiFallbackTip(
-          `If ${appName} didn't open automatically, tap "Show QR Code" or copy the UPI ID above to pay directly.`
+          `If ${appName} didn't load the account automatically, tap "Show QR Code" or copy the UPI ID above to pay directly.`
         );
       }
     }, 1500);
@@ -1392,7 +1431,7 @@ export function MemberPortalPage() {
                       <div className="space-y-2">
                         <button
                           type="button"
-                          onClick={() => handleLaunchUpiApp('upi://pay', 'your UPI app')}
+                          onClick={() => handleLaunchUpiApp('generic', 'your UPI app')}
                           className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
                         >
                           <Smartphone className="w-4 h-4" />
@@ -1400,17 +1439,17 @@ export function MemberPortalPage() {
                         </button>
                         <div className="grid grid-cols-3 gap-2">
                           {[
-                            { label: 'GPay', scheme: 'tez://upi/pay' },
-                            { label: 'PhonePe', scheme: 'phonepe://pay' },
-                            { label: 'Paytm', scheme: 'paytmmp://pay' },
-                          ].map((app) => (
+                            { label: 'GPay', app: 'gpay' as const },
+                            { label: 'PhonePe', app: 'phonepe' as const },
+                            { label: 'Paytm', app: 'paytm' as const },
+                          ].map((item) => (
                             <button
-                              key={app.label}
+                              key={item.label}
                               type="button"
-                              onClick={() => handleLaunchUpiApp(app.scheme, app.label)}
+                              onClick={() => handleLaunchUpiApp(item.app, item.label)}
                               className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition-colors"
                             >
-                              {app.label}
+                              {item.label}
                             </button>
                           ))}
                         </div>
