@@ -278,7 +278,7 @@ export function SettingsView() {
         <div className="flex items-center gap-2 self-start">
           <button
             type="button"
-            onClick={() => navigate('/members-portal')}
+            onClick={() => navigate('/admin/members-portal')}
             className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs"
           >
             <Smartphone className="w-4 h-4" />

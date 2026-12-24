@@ -1,10 +1,10 @@
 {
-  "id": "/member",
+  "id": "/",
   "name": "Kshemanidhi Members Portal",
   "short_name": "KM Member",
   "description": "Member portal for Chundamanna Mahallu Kshemanidhi — check monthly payment status, loan details, and pay subscriptions.",
-  "start_url": "/member",
-  "scope": "/member",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#f4f7fb",

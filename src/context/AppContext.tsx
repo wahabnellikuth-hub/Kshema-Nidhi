@@ -589,7 +589,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const requestPasswordReset = useCallback(async (email: string) => {
     if (!supabase) return { error: 'Supabase is not configured.' };
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/reset-password`,
+      redirectTo: `${window.location.origin}/admin/reset-password`,
     });
     return { error: error ? error.message : null };
   }, []);

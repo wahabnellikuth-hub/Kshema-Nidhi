@@ -15,19 +15,19 @@ export function PublicOnlyRoute({ children }: { children?: React.ReactNode }) {
   }
 
   if (!isConfigured) {
-    return <Navigate to="/setup" replace />;
+    return <Navigate to="/admin/setup" replace />;
   }
 
   if (isPasswordRecovery) {
-    return <Navigate to="/reset-password" replace />;
+    return <Navigate to="/admin/reset-password" replace />;
   }
 
   if (session && user) {
     if (!currentOrganiser || !currentOrganiser.is_active) {
-      return <Navigate to="/access-pending" replace />;
+      return <Navigate to="/admin/access-pending" replace />;
     }
     const fromState = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname;
-    return <Navigate to={fromState || '/'} replace />;
+    return <Navigate to={fromState || '/admin'} replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;

@@ -11,14 +11,15 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
       (function () {
-        var isMember = window.location.pathname.indexOf('/member') === 0 &&
-          window.location.pathname.indexOf('/members-portal') !== 0 &&
-          window.location.pathname.indexOf('/members') !== 0;
+        var path = window.location.pathname;
+        var isAdmin = path === '/admin' || path.indexOf('/admin/') === 0 ||
+          path === '/login' || path === '/members' || path === '/payments' ||
+          path === '/settings' || path === '/members-portal' || path === '/reset-password';
         document.write(
-          '<meta name="theme-color" content="' + (isMember ? '#0f766e' : '#1e40af') + '" />' +
-          '<meta name="apple-mobile-web-app-title" content="' + (isMember ? 'KM Member' : 'Kshemanidhi') + '" />' +
-          '<link rel="manifest" href="' + (isMember ? '/manifest-member.webmanifest' : '/manifest.webmanifest') + '" />' +
-          '<title>' + (isMember ? 'Kshemanidhi Members Portal' : 'Chundamanna Mahallu Kshemanidhi') + '</title>'
+          '<meta name="theme-color" content="' + (isAdmin ? '#1e40af' : '#0f766e') + '" />' +
+          '<meta name="apple-mobile-web-app-title" content="' + (isAdmin ? 'Kshemanidhi' : 'KM Member') + '" />' +
+          '<link rel="manifest" href="' + (isAdmin ? '/manifest.webmanifest' : '/manifest-member.webmanifest') + '" />' +
+          '<title>' + (isAdmin ? 'Chundamanna Mahallu Kshemanidhi' : 'Kshemanidhi Members Portal') + '</title>'
         );
       })();
     </script>

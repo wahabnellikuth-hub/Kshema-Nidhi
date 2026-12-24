@@ -5,11 +5,10 @@ import App from './App';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    const isMemberPortal =
-      window.location.pathname === '/member' ||
-      window.location.pathname.startsWith('/member/');
-    const swUrl = isMemberPortal ? '/member/sw.js' : '/sw.js';
-    const swScope = isMemberPortal ? '/member' : '/';
+    const path = window.location.pathname;
+    const isAdmin = path === '/admin' || path.startsWith('/admin/');
+    const swUrl = isAdmin ? '/admin/sw.js' : '/sw.js';
+    const swScope = isAdmin ? '/admin' : '/';
     navigator.serviceWorker.register(swUrl, { scope: swScope }).catch(() => {
       // Service worker registration is progressive; ignore failures in unsupported contexts
     });

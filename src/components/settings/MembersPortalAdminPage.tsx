@@ -186,7 +186,7 @@ export function MembersPortalAdminPage() {
   ]);
 
   const portalLink =
-    typeof window !== 'undefined' ? `${window.location.origin}/member` : '/member';
+    typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
 
   const handleCopyLink = async () => {
     try {
@@ -285,7 +285,7 @@ export function MembersPortalAdminPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigate('/settings')}
+            onClick={() => navigate('/admin/settings')}
             className="p-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
             aria-label="Back to Settings"
           >
@@ -321,7 +321,7 @@ export function MembersPortalAdminPage() {
             {copiedLink ? 'Copied' : 'Copy Link'}
           </button>
           <a
-            href="/member"
+            href="/"
             target="_blank"
             rel="noopener noreferrer"
             className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"

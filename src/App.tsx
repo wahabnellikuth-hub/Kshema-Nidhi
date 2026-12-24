@@ -108,43 +108,45 @@ function AppRoutes() {
 
   return (
     <Routes>
+      {/* Standalone Member-Only Portal on Root URL (zero admin links or info) */}
+      <Route path="/" element={<MemberPortalPage />} />
+      <Route path="/member" element={<Navigate to="/" replace />} />
+      <Route path="/member/*" element={<Navigate to="/" replace />} />
+
       {/* Setup route when .env is missing */}
       <Route
-        path="/setup"
-        element={isConfigured ? <Navigate to="/" replace /> : <SetupRequiredScreen />}
+        path="/admin/setup"
+        element={isConfigured ? <Navigate to="/admin" replace /> : <SetupRequiredScreen />}
       />
 
       {/* Public auth routes (redirect away if already signed in) */}
       <Route element={<PublicOnlyRoute />}>
-        <Route path="/login" element={<LoginScreen />} />
+        <Route path="/admin/login" element={<LoginScreen />} />
       </Route>
 
+      <Route path="/admin/reset-password" element={<ResetPasswordScreen />} />
       <Route path="/reset-password" element={<ResetPasswordScreen />} />
 
-      {/* Standalone Member-Only Portal (zero admin links or info) */}
-      <Route path="/member" element={<MemberPortalPage />} />
-      <Route path="/member/*" element={<Navigate to="/member" replace />} />
-
       <Route
-        path="/access-pending"
+        path="/admin/access-pending"
         element={
           !isConfigured ? (
-            <Navigate to="/setup" replace />
+            <Navigate to="/admin/setup" replace />
           ) : !session || !user ? (
-            <Navigate to="/login" replace />
+            <Navigate to="/admin/login" replace />
           ) : dataLoading && !currentOrganiser ? (
             <div className="min-h-screen flex items-center justify-center bg-slate-50">
               <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
             </div>
           ) : currentOrganiser?.is_active ? (
-            <Navigate to="/" replace />
+            <Navigate to="/admin" replace />
           ) : (
             <AccessPendingScreen />
           )
         }
       />
 
-      {/* Protected application routes */}
+      {/* Protected Admin application routes */}
       <Route element={<ProtectedRoute />}>
         <Route
           element={
@@ -166,20 +168,20 @@ function AppRoutes() {
           }
         >
           <Route
-            path="/"
+            path="/admin"
             element={
               <DashboardView
                 onOpenReminders={() => setRemindersOpen(true)}
                 onOpenStatusGenerator={() => setStatusGenOpen(true)}
                 onGoToPayments={(filter) =>
-                  navigate(filter ? `/payments?filter=${filter}` : '/payments')
+                  navigate(filter ? `/admin/payments?filter=${filter}` : '/admin/payments')
                 }
-                onGoToMembers={() => navigate('/members')}
+                onGoToMembers={() => navigate('/admin/members')}
               />
             }
           />
           <Route
-            path="/members"
+            path="/admin/members"
             element={
               <MembersView
                 onViewMemberHistory={(member) => setHistoryMember(member)}
@@ -187,7 +189,7 @@ function AppRoutes() {
             }
           />
           <Route
-            path="/payments"
+            path="/admin/payments"
             element={
               <PaymentsView
                 onRecordPayment={(member) => openRecordPayment(member)}
@@ -196,12 +198,17 @@ function AppRoutes() {
               />
             }
           />
-          <Route path="/settings" element={<SettingsView />} />
-          <Route path="/members-portal" element={<MembersPortalAdminPage />} />
+          <Route path="/admin/settings" element={<SettingsView />} />
+          <Route path="/admin/members-portal" element={<MembersPortalAdminPage />} />
         </Route>
       </Route>
 
-      {/* Fallback route */}
+      {/* Legacy / fallback routes */}
+      <Route path="/login" element={<Navigate to="/admin/login" replace />} />
+      <Route path="/members" element={<Navigate to="/admin/members" replace />} />
+      <Route path="/payments" element={<Navigate to="/admin/payments" replace />} />
+      <Route path="/settings" element={<Navigate to="/admin/settings" replace />} />
+      <Route path="/members-portal" element={<Navigate to="/admin/members-portal" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

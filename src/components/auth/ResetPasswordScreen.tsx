@@ -31,7 +31,7 @@ export function ResetPasswordScreen() {
         setErrorMsg(res.error);
       } else {
         showToast('success', 'Password updated successfully.');
-        navigate('/', { replace: true });
+        navigate('/admin', { replace: true });
       }
     } finally {
       setSubmitting(false);
@@ -61,7 +61,7 @@ export function ResetPasswordScreen() {
                 type="button"
                 onClick={() => {
                   clearPasswordRecovery();
-                  navigate('/login', { replace: true });
+                  navigate('/admin/login', { replace: true });
                 }}
                 className="w-full py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold"
               >

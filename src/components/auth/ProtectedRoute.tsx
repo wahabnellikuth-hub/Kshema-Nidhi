@@ -32,23 +32,23 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
   }
 
   if (!isConfigured) {
-    return <Navigate to="/setup" replace />;
+    return <Navigate to="/admin/setup" replace />;
   }
 
   if (!session || !user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to="/admin/login" state={{ from: location }} replace />;
   }
 
   if (isPasswordRecovery) {
-    return <Navigate to="/reset-password" replace />;
+    return <Navigate to="/admin/reset-password" replace />;
   }
 
   if (!currentOrganiser || !currentOrganiser.is_active) {
-    return <Navigate to="/access-pending" replace />;
+    return <Navigate to="/admin/access-pending" replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(currentOrganiser.role)) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/admin" replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;

@@ -1,10 +1,10 @@
 {
-  "id": "/",
+  "id": "/admin",
   "name": "Chundamanna Mahallu Kshemanidhi",
   "short_name": "Kshemanidhi",
   "description": "Collective welfare contribution management system for Chundamanna Mahallu.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/admin",
+  "scope": "/admin",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#f4f7fb",

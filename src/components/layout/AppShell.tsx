@@ -27,13 +27,13 @@ const NAV_ITEMS: Array<{
   desktopLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { to: '/', label: 'Home', desktopLabel: 'Home / Dashboard', icon: Home },
-  { to: '/members', label: 'Members', desktopLabel: 'Members', icon: Users },
-  { to: '/payments', label: 'Payments', desktopLabel: 'Payments', icon: IndianRupee },
-  { to: '/settings', label: 'Settings', desktopLabel: 'Settings', icon: Settings },
+  { to: '/admin', label: 'Home', desktopLabel: 'Home / Dashboard', icon: Home },
+  { to: '/admin/members', label: 'Members', desktopLabel: 'Members', icon: Users },
+  { to: '/admin/payments', label: 'Payments', desktopLabel: 'Payments', icon: IndianRupee },
+  { to: '/admin/settings', label: 'Settings', desktopLabel: 'Settings', icon: Settings },
 ];
 
-const MOBILE_BOTTOM_NAV_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/settings');
+const MOBILE_BOTTOM_NAV_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/admin/settings');
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
@@ -119,7 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const handleOpenSettingsTab = (tab: string) => {
     setDrawerOpen(false);
-    navigate(`/settings?tab=${tab}`);
+    navigate(`/admin/settings?tab=${tab}`);
   };
 
   return (
