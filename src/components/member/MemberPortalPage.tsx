@@ -58,6 +58,7 @@ type PortalTab = 'home' | 'history' | 'loan' | 'notifications' | 'profile';
 const SESSION_KEY = 'kshemanidhi_member_portal_session_v1';
 const PHOTO_KEY_PREFIX = 'kshemanidhi_member_photo_';
 const NOTIF_SEEN_KEY_PREFIX = 'kshemanidhi_member_notif_seen_';
+const PW_REMINDER_DISMISSED_PREFIX = 'kshemanidhi_member_pw_dismissed_';
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 
 interface StoredMemberSession {
@@ -71,6 +72,65 @@ function getGreeting(): string {
   if (hour < 12) return 'Good morning,';
   if (hour < 17) return 'Good afternoon,';
   return 'Good evening,';
+}
+
+function UpiBrandIcon({ app }: { app: 'gpay' | 'phonepe' | 'paytm' }) {
+  if (app === 'gpay') {
+    return (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          fill="#4285F4"
+          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+        />
+        <path
+          fill="#34A853"
+          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+        />
+        <path
+          fill="#FBBC05"
+          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+        />
+        <path
+          fill="#EA4335"
+          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+        />
+      </svg>
+    );
+  }
+  if (app === 'phonepe') {
+    return (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="11" fill="#5F259F" />
+        <text
+          x="12"
+          y="16.2"
+          textAnchor="middle"
+          fontSize="12"
+          fontWeight="800"
+          fill="#FFFFFF"
+          fontFamily="sans-serif"
+        >
+          Pe
+        </text>
+      </svg>
+    );
+  }
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="6" fill="#00BAF2" />
+      <text
+        x="12"
+        y="15.8"
+        textAnchor="middle"
+        fontSize="10.5"
+        fontWeight="800"
+        fill="#002970"
+        fontFamily="sans-serif"
+      >
+        Pay
+      </text>
+    </svg>
+  );
 }
 
 function PasswordInput({
@@ -147,6 +207,7 @@ export function MemberPortalPage() {
   const [profilePhotos, setProfilePhotos] = useState<Record<string, string>>({});
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [seenNotifTs, setSeenNotifTs] = useState<number>(0);
+  const [pwReminderDismissed, setPwReminderDismissed] = useState<boolean>(false);
 
   // Change password state
   const [currentPw, setCurrentPw] = useState('');
@@ -457,10 +518,29 @@ export function MemberPortalPage() {
     try {
       const raw = window.localStorage.getItem(`${NOTIF_SEEN_KEY_PREFIX}${phoneKey}`);
       setSeenNotifTs(raw ? Number(raw) || 0 : 0);
+      setPwReminderDismissed(
+        window.localStorage.getItem(`${PW_REMINDER_DISMISSED_PREFIX}${phoneKey}`) === '1'
+      );
     } catch {
       setSeenNotifTs(0);
+      setPwReminderDismissed(false);
     }
   }, [phoneKey]);
+
+  const dismissPwReminder = () => {
+    setPwReminderDismissed(true);
+    if (!phoneKey) return;
+    try {
+      window.localStorage.setItem(`${PW_REMINDER_DISMISSED_PREFIX}${phoneKey}`, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Ensure switching tabs always scrolls cleanly to the top below the sticky header
+  React.useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
 
   const unreadNotifications = useMemo(
     () =>
@@ -811,7 +891,7 @@ export function MemberPortalPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Banner Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-t-2 border-t-teal-600 border-b border-slate-200/80">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
           {/* Left: Menu / Settings icon + Title */}
           <div className="flex items-center gap-2 min-w-0">
@@ -1143,7 +1223,7 @@ export function MemberPortalPage() {
       )}
 
       {/* Main Content */}
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 pb-36 lg:pb-12">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 pb-24 lg:pb-12">
         {/* ==================== HOME TAB ==================== */}
         {activeTab === 'home' && (
           <>
@@ -1207,28 +1287,41 @@ export function MemberPortalPage() {
               </div>
             )}
 
-            {/* Default password reminder */}
-            {portalData.is_default_password && (
+            {/* Default password reminder (permanently dismissible) */}
+            {portalData.is_default_password && !pwReminderDismissed && (
               <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
-                <span>You are using the default password. Update it for better security.</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('profile')}
-                  className="font-extrabold text-amber-950 underline shrink-0"
-                >
-                  Change
-                </button>
+                <span className="min-w-0">
+                  You are using the default password. Update it for better security.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className="font-extrabold text-amber-950 underline"
+                  >
+                    Change
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissPwReminder}
+                    title="Dismiss reminder"
+                    aria-label="Dismiss password reminder"
+                    className="p-1 rounded-lg text-amber-800 hover:bg-amber-200/60"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             )}
 
             {/* Responsive 2-column grid on desktop, single column on mobile */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
               <div className="lg:col-span-7 space-y-5">
-            {/* Greeting (Matches Reference Image 1) */}
+            {/* Greeting (Matches Reference Image 1 with subtle teal identity highlight) */}
             <div className="pt-1 flex items-start justify-between gap-2">
-              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-blue-700">
+              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-teal-800">
                 <span className="block">{getGreeting()}</span>
-                <span className="block uppercase">{activeMember.full_name}</span>
+                <span className="block uppercase text-teal-700">{activeMember.full_name}</span>
               </h1>
               <button
                 type="button"
@@ -1236,7 +1329,7 @@ export function MemberPortalPage() {
                 disabled={refreshing}
                 title="Refresh status"
                 aria-label="Refresh status"
-                className="p-2 rounded-xl text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors shrink-0 mt-1"
+                className="p-2 rounded-xl text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition-colors shrink-0 mt-1"
               >
                 <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               </button>
@@ -1435,7 +1528,7 @@ export function MemberPortalPage() {
                         <a
                           href={buildUpiAppUrl('generic')}
                           onClick={() => handleLaunchUpiApp('your UPI app')}
-                          className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
+                          className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
                         >
                           <Smartphone className="w-4 h-4" />
                           Open UPI App to Pay
@@ -1450,9 +1543,10 @@ export function MemberPortalPage() {
                               key={item.label}
                               href={buildUpiAppUrl(item.app)}
                               onClick={() => handleLaunchUpiApp(item.label)}
-                              className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold text-center transition-colors"
+                              className="py-2.5 px-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
                             >
-                              {item.label}
+                              <UpiBrandIcon app={item.app} />
+                              <span>{item.label}</span>
                             </a>
                           ))}
                         </div>
