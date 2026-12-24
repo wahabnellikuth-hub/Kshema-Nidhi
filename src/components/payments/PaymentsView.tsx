@@ -19,7 +19,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { LoanPayment, Member, MemberLoanMonthStatus, Payment } from '../../types/database';
-import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import {
+  computeMemberAdvanceInfo,
+  computeMemberMonthlyStatuses,
+  computeMonthlySummary,
+} from '../../utils/calculations';
 import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import {
   formatDate,
@@ -215,6 +219,21 @@ export function PaymentsView({
 
   const monthLabel = getMonthLabel(selectedYear, selectedMonth);
 
+  const advanceInfoByMember = useMemo(
+    () => computeMemberAdvanceInfo(payments, monthlyPeriods, selectedPeriodKey),
+    [monthlyPeriods, payments, selectedPeriodKey]
+  );
+
+  const advanceAmountsByMember = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const [memberId, info] of advanceInfoByMember.entries()) {
+      if (info.futureAmounts.length > 0) {
+        map.set(memberId, info.futureAmounts);
+      }
+    }
+    return map;
+  }, [advanceInfoByMember]);
+
   const handleCopyList = async (category: 'paid' | 'pending' | 'all') => {
     const statusesForWhatsApp = loanStatusMap
       ? statuses.map((s) => ({
@@ -227,6 +246,7 @@ export function PaymentsView({
       monthLabel,
       statuses: statusesForWhatsApp,
       totalActiveMembers: summary.totalActiveMembers,
+      advanceAmountsByMember,
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -915,14 +935,24 @@ export function PaymentsView({
                 const activeLoanStatus = loanStatus ?? loanStatusMap?.get(member.id) ?? null;
                 const hasVisibleLoan = Boolean(activeLoanStatus);
                 const advancePaidTill = advancePaidTillByMember.get(member.id) ?? null;
+                const advanceInfo = advanceInfoByMember.get(member.id);
+                const hasAdvanceHighlight = Boolean(
+                  advanceInfo &&
+                    (advanceInfo.futureTotal > 0 || advanceInfo.hasSelectedMonthAdvancePayment)
+                );
+                const displayTotalAmount = verifiedTotal + (advanceInfo?.futureTotal ?? 0);
                 const cardStyle =
                   classification === 'paid'
-                    ? `bg-emerald-50/75 border-emerald-200 ${hasVisibleLoan ? 'ring-1 ring-amber-300/70' : ''}`
+                    ? hasAdvanceHighlight
+                      ? `bg-teal-50/75 border-teal-300/80 ${hasVisibleLoan ? 'ring-1 ring-amber-300/70' : ''}`
+                      : `bg-emerald-50/75 border-emerald-200 ${hasVisibleLoan ? 'ring-1 ring-amber-300/70' : ''}`
                     : classification === 'inactive'
                       ? 'bg-slate-50 border-slate-200'
                       : hasVisibleLoan
-                        ? 'bg-amber-50/45 border-amber-300'
-                        : 'bg-rose-50/65 border-rose-200';
+                        ? `bg-amber-50/45 border-amber-300 ${hasAdvanceHighlight ? 'ring-1 ring-teal-300/80' : ''}`
+                        : hasAdvanceHighlight
+                          ? 'bg-teal-50/55 border-teal-300/80'
+                          : 'bg-rose-50/65 border-rose-200';
 
                 return (
                   <div
@@ -983,10 +1013,20 @@ export function PaymentsView({
 
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-600">
                         <span>
-                          Verified:{' '}
-                          <strong className="text-emerald-700 tabular-nums">
-                            {formatINR(verifiedTotal)}
+                          Amount:{' '}
+                          <strong
+                            className={`tabular-nums ${
+                              hasAdvanceHighlight ? 'text-teal-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {formatINR(displayTotalAmount)}
                           </strong>
+                          {advanceInfo && advanceInfo.futureAmounts.length > 0 && verifiedTotal > 0 && (
+                            <span className="text-teal-700/85 font-medium tabular-nums">
+                              {' '}
+                              ({[verifiedTotal, ...advanceInfo.futureAmounts].join('+')})
+                            </span>
+                          )}
                           {instalmentCount > 1 && (
                             <span className="text-slate-400"> ({instalmentCount} instalments)</span>
                           )}

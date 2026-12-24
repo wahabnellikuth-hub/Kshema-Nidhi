@@ -891,10 +891,10 @@ export function MemberPortalPage() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Banner Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-t-2 border-t-teal-600 border-b border-slate-200/80">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-t-[3px] border-t-blue-700 border-b border-slate-200/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-3">
           {/* Left: Menu / Settings icon + Title */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -903,7 +903,7 @@ export function MemberPortalPage() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-xs sm:text-sm font-bold tracking-tight text-slate-800 truncate font-banner-malayalam">
+            <div className="text-sm sm:text-base font-bold tracking-tight text-slate-800 truncate font-banner-malayalam">
               ക്ഷേമനിധി
             </div>
           </div>
@@ -1317,11 +1317,11 @@ export function MemberPortalPage() {
             {/* Responsive 2-column grid on desktop, single column on mobile */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
               <div className="lg:col-span-7 space-y-5">
-            {/* Greeting (Matches Reference Image 1 with subtle teal identity highlight) */}
+            {/* Greeting */}
             <div className="pt-1 flex items-start justify-between gap-2">
-              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-teal-800">
+              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-blue-900">
                 <span className="block">{getGreeting()}</span>
-                <span className="block uppercase text-teal-700">{activeMember.full_name}</span>
+                <span className="block uppercase text-blue-700">{activeMember.full_name}</span>
               </h1>
               <button
                 type="button"
@@ -1329,7 +1329,7 @@ export function MemberPortalPage() {
                 disabled={refreshing}
                 title="Refresh status"
                 aria-label="Refresh status"
-                className="p-2 rounded-xl text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition-colors shrink-0 mt-1"
+                className="p-2 rounded-xl text-slate-400 hover:text-blue-700 hover:bg-blue-50 transition-colors shrink-0 mt-1"
               >
                 <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               </button>

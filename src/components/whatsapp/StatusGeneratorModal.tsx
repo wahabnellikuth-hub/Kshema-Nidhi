@@ -12,7 +12,11 @@ import {
 } from 'recharts';
 import { Modal } from '../ui/Modal';
 import { useApp } from '../../context/AppContext';
-import { computeMemberMonthlyStatuses, computeMonthlySummary } from '../../utils/calculations';
+import {
+  computeMemberAdvanceInfo,
+  computeMemberMonthlyStatuses,
+  computeMonthlySummary,
+} from '../../utils/calculations';
 import { buildMemberLoanStatusMap, computeMonthlyLoanSummary } from '../../utils/loanCalculations';
 import { getMonthLabel } from '../../utils/periods';
 import {
@@ -140,6 +144,17 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
     [loanStatusMap, memberStatuses]
   );
 
+  const advanceAmountsByMember = useMemo(() => {
+    const infoMap = computeMemberAdvanceInfo(payments, monthlyPeriods, selectedPeriodKey);
+    const map = new Map<string, number[]>();
+    for (const [memberId, info] of infoMap.entries()) {
+      if (info.futureAmounts.length > 0) {
+        map.set(memberId, info.futureAmounts);
+      }
+    }
+    return map;
+  }, [monthlyPeriods, payments, selectedPeriodKey]);
+
   const activeTimestamp = includeTimestamp ? generatedAt : null;
 
   const statusText = useMemo(
@@ -151,6 +166,7 @@ export function StatusGeneratorModal({ isOpen, onClose }: StatusGeneratorModalPr
             statuses: whatsappMemberStatuses,
             totalActiveMembers: summary.totalActiveMembers,
             generatedAt: activeTimestamp,
+            advanceAmountsByMember,
           })
         : buildStatusText({
             organisationName: settings.organisation_name,

@@ -22,7 +22,7 @@ import type {
   MemberLoanMonthStatus,
   MemberMonthlyStatus,
 } from '../../types/database';
-import { computeMemberMonthlyStatuses } from '../../utils/calculations';
+import { computeMemberAdvanceInfo, computeMemberMonthlyStatuses } from '../../utils/calculations';
 import { buildMemberLoanStatusMap } from '../../utils/loanCalculations';
 import {
   formatINR,
@@ -49,6 +49,7 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
     loanPayments,
     monthlyPeriods,
     selectedPeriod,
+    selectedPeriodKey,
     selectedYear,
     selectedMonth,
     settings,
@@ -111,6 +112,11 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
     selectedYear,
     settings.loan_cooldown_months,
   ]);
+
+  const advanceInfoByMember = useMemo(
+    () => computeMemberAdvanceInfo(payments, monthlyPeriods, selectedPeriodKey),
+    [monthlyPeriods, payments, selectedPeriodKey]
+  );
 
   const memberStatuses: MemberMonthlyStatus[] = useMemo(
     () => computeMemberMonthlyStatuses(members, periodPayments, minimumAmount, loanStatusMap),
@@ -553,14 +559,22 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
                   : 'bg-slate-100 text-slate-600 border-slate-200';
               const activeLoanStatus = loanStatus ?? loanStatusMap?.get(member.id) ?? null;
               const hasVisibleLoan = Boolean(activeLoanStatus);
+              const advanceInfo = advanceInfoByMember.get(member.id);
+              const hasAdvanceHighlight = Boolean(
+                advanceInfo &&
+                  (advanceInfo.futureTotal > 0 || advanceInfo.hasSelectedMonthAdvancePayment)
+              );
+              const displayTotalAmount = verifiedTotal + (advanceInfo?.futureTotal ?? 0);
 
             return (
               <div
                 key={member.id}
                 className={`rounded-2xl border p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 ${
                   hasVisibleLoan
-                    ? 'bg-gradient-to-br from-amber-50/55 via-white to-white border-amber-300'
-                    : 'bg-white border-slate-200/80'
+                    ? `bg-gradient-to-br from-amber-50/55 via-white to-white border-amber-300 ${hasAdvanceHighlight ? 'ring-1 ring-teal-300/80' : ''}`
+                    : hasAdvanceHighlight
+                      ? 'bg-teal-50/55 border-teal-300/80'
+                      : 'bg-white border-slate-200/80'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -666,10 +680,20 @@ export function MembersView({ onViewMemberHistory }: MembersViewProps) {
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
                   <div className="text-xs space-y-1 min-w-0">
                     <div>
-                      <span className="text-slate-500">Verified: </span>
-                      <span className="font-bold text-emerald-700 tabular-nums">
-                        {formatINR(verifiedTotal)}
+                      <span className="text-slate-500">Amount: </span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          hasAdvanceHighlight ? 'text-teal-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {formatINR(displayTotalAmount)}
                       </span>
+                      {advanceInfo && advanceInfo.futureAmounts.length > 0 && verifiedTotal > 0 && (
+                        <span className="text-[11px] text-teal-700/85 font-medium tabular-nums">
+                          {' '}
+                          ({[verifiedTotal, ...advanceInfo.futureAmounts].join('+')})
+                        </span>
+                      )}
                     </div>
                     {hasVisibleLoan && activeLoanStatus && (
                       <div className="text-[11px] text-amber-800 font-semibold tabular-nums">

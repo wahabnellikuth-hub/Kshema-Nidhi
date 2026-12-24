@@ -17,6 +17,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import {
   computeDailyReport,
+  computeMemberAdvanceInfo,
   computeMemberMonthlyStatuses,
   computeMonthlySummary,
 } from '../../utils/calculations';
@@ -129,6 +130,17 @@ export function DashboardView({
     return computeDailyLoanReport(selectedDateKey, loanPayments, members);
   }, [loanManagementEnabled, loanPayments, members, selectedDateKey]);
 
+  const advanceAmountsByMember = useMemo(() => {
+    const infoMap = computeMemberAdvanceInfo(payments, monthlyPeriods, selectedPeriodKey);
+    const map = new Map<string, number[]>();
+    for (const [memberId, info] of infoMap.entries()) {
+      if (info.futureAmounts.length > 0) {
+        map.set(memberId, info.futureAmounts);
+      }
+    }
+    return map;
+  }, [monthlyPeriods, payments, selectedPeriodKey]);
+
   const handleCopyMemberList = async (category: 'paid' | 'pending' | 'all') => {
     const statusesForWhatsApp = loanStatusMap
       ? memberStatuses.map((s) => ({
@@ -141,6 +153,7 @@ export function DashboardView({
       monthLabel,
       statuses: statusesForWhatsApp,
       totalActiveMembers: summary.totalActiveMembers,
+      advanceAmountsByMember,
     });
     try {
       await navigator.clipboard.writeText(text);

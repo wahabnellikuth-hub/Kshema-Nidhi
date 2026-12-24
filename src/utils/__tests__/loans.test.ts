@@ -268,8 +268,29 @@ describe('Interest-free community loan calculations', () => {
       statuses: paidStatuses,
       totalActiveMembers: 1,
     });
-    expect(waText).toContain('5. Basheer 200✅+1000☑️');
+    expect(waText).toContain('5. Basheer 🆑 200+1000✅');
     expect(waText).not.toContain('Loan Paid:');
+
+    // First loan installment (prior_paid_months = 0, installmentNumberInSelectedMonth = 1) adds +50 charge
+    const firstInstStatus = paidStatuses.map((s) =>
+      s.loanStatus
+        ? {
+            ...s,
+            loanStatus: {
+              ...s.loanStatus,
+              installmentNumberInSelectedMonth: 1,
+              loan: { ...s.loanStatus.loan, prior_paid_months: 0 },
+            },
+          }
+        : s
+    );
+    const firstInstWaText = buildCategoryMembersWhatsAppText({
+      category: 'all',
+      monthLabel: 'December 2026',
+      statuses: firstInstStatus,
+      totalActiveMembers: 1,
+    });
+    expect(firstInstWaText).toContain('5. Basheer 🆑 200+1000+50✅');
   });
 
   it('includes Malayalam loan month reminder alongside subscription when due', () => {

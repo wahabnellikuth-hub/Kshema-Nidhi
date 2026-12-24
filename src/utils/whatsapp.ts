@@ -125,14 +125,26 @@ export function buildWhatsAppClickToChatUrl(mobileNumber: string, message: strin
   return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
 }
 
+function formatWhatsAppAmount(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+}
+
 export function buildCategoryMembersWhatsAppText(params: {
   category: 'paid' | 'pending' | 'all';
   monthLabel: string;
   statuses: MemberMonthlyStatus[];
   totalActiveMembers: number;
   generatedAt?: Date | null;
+  advanceAmountsByMember?: Map<string, number[]>;
 }): string {
-  const { category, monthLabel, statuses, totalActiveMembers, generatedAt } = params;
+  const {
+    category,
+    monthLabel,
+    statuses,
+    totalActiveMembers,
+    generatedAt,
+    advanceAmountsByMember,
+  } = params;
   const filtered = statuses
     .filter((s) =>
       category === 'all' ? s.classification !== 'inactive' : s.classification === category
@@ -141,23 +153,39 @@ export function buildCategoryMembersWhatsAppText(params: {
 
   const lines = filtered.map((s) => {
     const isSubPaid = s.verifiedTotal > 0 && s.remainingBalance === 0;
-    const subAmountText = Number.isInteger(s.verifiedTotal)
-      ? String(s.verifiedTotal)
-      : s.verifiedTotal.toFixed(2);
-    const subPart = isSubPaid
-      ? `${subAmountText}✅`
-      : s.verifiedTotal > 0
-        ? subAmountText
-        : '';
-
+    const advAmounts = (advanceAmountsByMember?.get(s.member.id) ?? []).filter((a) => a > 0);
     const loanPaid = s.loanStatus?.paidInSelectedMonth ?? 0;
-    const loanAmountText = Number.isInteger(loanPaid) ? String(loanPaid) : loanPaid.toFixed(2);
-    const loanPart = loanPaid > 0 ? `+${loanAmountText}☑️` : '';
+    const hasLoanPayment = loanPaid > 0;
+    const isFirstLoanRepayment =
+      hasLoanPayment &&
+      s.loanStatus?.installmentNumberInSelectedMonth === 1 &&
+      s.loanStatus.loan.prior_paid_months === 0;
 
-    const statusSuffix = `${subPart}${loanPart}`;
-    return statusSuffix
-      ? `${s.member.serial_number}. ${s.member.full_name} ${statusSuffix}`
-      : `${s.member.serial_number}. ${s.member.full_name}`;
+    const amountParts: string[] = [];
+    if (s.verifiedTotal > 0) {
+      amountParts.push(formatWhatsAppAmount(s.verifiedTotal));
+    }
+    for (const advAmt of advAmounts) {
+      amountParts.push(formatWhatsAppAmount(advAmt));
+    }
+    if (hasLoanPayment) {
+      amountParts.push(formatWhatsAppAmount(loanPaid));
+      if (isFirstLoanRepayment) {
+        amountParts.push('50');
+      }
+    }
+
+    const isLoanCleared = s.loanStatus ? s.loanStatus.isMonthLoanPaid : true;
+    const showTick =
+      amountParts.length > 0 &&
+      (hasLoanPayment ? isSubPaid && isLoanCleared : isSubPaid);
+
+    const namePrefix = `${s.member.serial_number}. ${s.member.full_name}${hasLoanPayment ? ' 🆑' : ''}`;
+    if (amountParts.length === 0) {
+      return namePrefix;
+    }
+
+    return `${namePrefix} ${amountParts.join('+')}${showTick ? '✅' : ''}`;
   });
 
   const body =

@@ -200,3 +200,80 @@ export function computeDailyReport(
     })),
   };
 }
+
+export interface MemberAdvanceInfo {
+  futureAmounts: number[];
+  futureTotal: number;
+  hasSelectedMonthAdvancePayment: boolean;
+}
+
+/**
+ * Computes per-member future advance payment amounts (chronological by period_key)
+ * and whether the member's selected-month payment was made in advance.
+ */
+export function computeMemberAdvanceInfo(
+  payments: Payment[],
+  monthlyPeriods: MonthlyPeriod[],
+  selectedPeriodKey: string
+): Map<string, MemberAdvanceInfo> {
+  const periodById = new Map(monthlyPeriods.map((p) => [p.id, p]));
+  const futureByMemberPeriod = new Map<string, Map<string, number>>();
+  const selectedAdvanceMembers = new Set<string>();
+
+  for (const p of payments) {
+    if (!isCountedPayment(p)) continue;
+    const period = periodById.get(p.monthly_period_id);
+    if (!period) continue;
+
+    if (period.period_key === selectedPeriodKey) {
+      const noteText = (p.notes ?? '').toLowerCase();
+      const payDate = new Date(p.payment_date);
+      const payMonthKey = Number.isNaN(payDate.getTime())
+        ? null
+        : `${payDate.getFullYear()}-${String(payDate.getMonth() + 1).padStart(2, '0')}`;
+      if (
+        noteText.includes('advance') ||
+        (payMonthKey !== null && payMonthKey < selectedPeriodKey)
+      ) {
+        selectedAdvanceMembers.add(p.member_id);
+      }
+      continue;
+    }
+
+    if (period.period_key > selectedPeriodKey) {
+      let byPeriod = futureByMemberPeriod.get(p.member_id);
+      if (!byPeriod) {
+        byPeriod = new Map<string, number>();
+        futureByMemberPeriod.set(p.member_id, byPeriod);
+      }
+      byPeriod.set(
+        period.period_key,
+        (byPeriod.get(period.period_key) ?? 0) + Number(p.amount)
+      );
+    }
+  }
+
+  const result = new Map<string, MemberAdvanceInfo>();
+  const allMemberIds = new Set<string>([
+    ...futureByMemberPeriod.keys(),
+    ...selectedAdvanceMembers,
+  ]);
+
+  for (const memberId of allMemberIds) {
+    const byPeriod = futureByMemberPeriod.get(memberId);
+    const futureAmounts = byPeriod
+      ? Array.from(byPeriod.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([, amt]) => amt)
+          .filter((amt) => amt > 0)
+      : [];
+    const futureTotal = futureAmounts.reduce((sum, amt) => sum + amt, 0);
+    result.set(memberId, {
+      futureAmounts,
+      futureTotal,
+      hasSelectedMonthAdvancePayment: selectedAdvanceMembers.has(memberId),
+    });
+  }
+
+  return result;
+}

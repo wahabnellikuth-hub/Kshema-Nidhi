@@ -187,5 +187,15 @@ describe('PDF extraction & WhatsApp helpers', () => {
     );
     expect(completeText).not.toContain('*Paid Members*');
     expect(completeText).not.toContain('*Pending Members*');
+
+    const shefeeqStatus = statuses.find((s) => s.member.serial_number === '1')!;
+    const advanceText = buildCategoryMembersWhatsAppText({
+      category: 'paid',
+      monthLabel: 'January 2027',
+      statuses: [shefeeqStatus],
+      totalActiveMembers: 1,
+      advanceAmountsByMember: new Map([[shefeeqStatus.member.id, [300, 200]]]),
+    });
+    expect(advanceText).toContain('1. Shefeeq 200+300+200✅');
   });
 });
