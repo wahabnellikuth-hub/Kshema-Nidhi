@@ -43,6 +43,8 @@ export function RecordPaymentModal({
   const [payAdvance, setPayAdvance] = useState(false);
   const [advanceMonthsCount, setAdvanceMonthsCount] = useState(1);
   const [advancePerMonthAmount, setAdvancePerMonthAmount] = useState('200');
+  const [customizeAdvanceAmounts, setCustomizeAdvanceAmounts] = useState(false);
+  const [customAdvanceAmounts, setCustomAdvanceAmounts] = useState<Record<string, string>>({});
   const [skipAlreadyPaidAdvance, setSkipAlreadyPaidAdvance] = useState(true);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
   const [paymentDate, setPaymentDate] = useState(toLocalDateTimeInputValue());
@@ -60,6 +62,8 @@ export function RecordPaymentModal({
     setPayAdvance(false);
     setAdvanceMonthsCount(1);
     setSkipAlreadyPaidAdvance(true);
+    setCustomizeAdvanceAmounts(false);
+    setCustomAdvanceAmounts({});
     setAdvancePerMonthAmount(String(settings.default_minimum_contribution || 200));
     setClientRequestId(
       typeof crypto !== 'undefined' && crypto.randomUUID
@@ -161,9 +165,19 @@ export function RecordPaymentModal({
     [advanceTargets]
   );
 
+  const getTargetAdvanceAmount = (key: string): number => {
+    if (customizeAdvanceAmounts && customAdvanceAmounts[key] !== undefined) {
+      const parsed = Number(customAdvanceAmounts[key]);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    return Number.isFinite(numericAdvancePerMonth) && numericAdvancePerMonth > 0
+      ? numericAdvancePerMonth
+      : 0;
+  };
+
   const advanceTotalAmount =
-    payAdvance && !editingPayment && Number.isFinite(numericAdvancePerMonth) && numericAdvancePerMonth > 0
-      ? advanceTargets.length * numericAdvancePerMonth
+    payAdvance && !editingPayment
+      ? advanceTargets.reduce((sum, t) => sum + getTargetAdvanceAmount(t.key), 0)
       : 0;
   const currentMonthPortion =
     Number.isFinite(numericAmount) && numericAmount > 0 ? numericAmount : 0;
@@ -199,13 +213,20 @@ export function RecordPaymentModal({
         setError('Current month amount cannot be negative.');
         return;
       }
-      if (!Number.isFinite(numericAdvancePerMonth) || numericAdvancePerMonth <= 0) {
-        setError('Please enter a valid advance amount per month greater than ₹0.');
-        return;
-      }
       if (advanceTargets.length === 0) {
         setError('Please choose at least 1 advance month.');
         return;
+      }
+      if (!customizeAdvanceAmounts && (!Number.isFinite(numericAdvancePerMonth) || numericAdvancePerMonth <= 0)) {
+        setError('Please enter a valid advance amount per month greater than ₹0.');
+        return;
+      }
+      if (customizeAdvanceAmounts) {
+        const invalidTarget = advanceTargets.find((t) => getTargetAdvanceAmount(t.key) <= 0);
+        if (invalidTarget) {
+          setError(`Please enter a valid amount greater than ₹0 for ${invalidTarget.label}.`);
+          return;
+        }
       }
       if (closedAdvanceTargets.length > 0) {
         setError(
@@ -257,7 +278,7 @@ export function RecordPaymentModal({
           entries.push({
             year: t.year,
             month: t.month,
-            amount: numericAdvancePerMonth,
+            amount: getTargetAdvanceAmount(t.key),
             is_advance: true,
           });
         }
@@ -518,15 +539,47 @@ export function RecordPaymentModal({
                   </div>
                 </div>
 
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipAlreadyPaidAdvance}
-                    onChange={(e) => setSkipAlreadyPaidAdvance(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-emerald-600 rounded"
-                  />
-                  Skip upcoming months that are already paid
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={skipAlreadyPaidAdvance}
+                      onChange={(e) => setSkipAlreadyPaidAdvance(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                    />
+                    Skip upcoming months that are already paid
+                  </label>
+
+                  {advanceTargets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomizeAdvanceAmounts((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            setCustomAdvanceAmounts((existing) => {
+                              const updated = { ...existing };
+                              for (const t of advanceTargets) {
+                                if (updated[t.key] === undefined) {
+                                  updated[t.key] = String(
+                                    Number.isFinite(numericAdvancePerMonth) && numericAdvancePerMonth > 0
+                                      ? numericAdvancePerMonth
+                                      : settings.default_minimum_contribution || 200
+                                  );
+                                }
+                              }
+                              return updated;
+                            });
+                          }
+                          return next;
+                        });
+                      }}
+                      className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
+                    >
+                      {customizeAdvanceAmounts ? 'Use same amount for all' : 'Different amount per month?'}
+                    </button>
+                  )}
+                </div>
 
                 <div className="rounded-xl bg-white border border-emerald-200 p-2.5 space-y-1.5 text-[11px]">
                   <div className="flex items-center justify-between gap-2 font-bold text-emerald-900">
@@ -541,26 +594,78 @@ export function RecordPaymentModal({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-1">
-                    {currentMonthPortion > 0 && (
-                      <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 font-semibold border border-blue-200 tabular-nums">
-                        {getMonthLabel(year, month)}: {formatINR(currentMonthPortion)}
-                      </span>
-                    )}
-                    {advanceTargets.map((t) => (
-                      <span
-                        key={t.key}
-                        className={`px-2 py-0.5 rounded-md font-semibold border tabular-nums ${
-                          t.isClosed
-                            ? 'bg-red-50 text-red-700 border-red-200'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        }`}
-                      >
-                        {t.label}: {formatINR(numericAdvancePerMonth || 0)}
-                        {t.isClosed ? ' (Closed)' : ''}
-                      </span>
-                    ))}
-                  </div>
+                  {customizeAdvanceAmounts ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                      {currentMonthPortion > 0 && (
+                        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200">
+                          <span className="font-semibold truncate">{getMonthLabel(year, month)}</span>
+                          <span className="font-extrabold tabular-nums shrink-0">
+                            {formatINR(currentMonthPortion)}
+                          </span>
+                        </div>
+                      )}
+                      {advanceTargets.map((t) => (
+                        <div
+                          key={t.key}
+                          className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border ${
+                            t.isClosed
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-emerald-50/70 text-emerald-900 border-emerald-200'
+                          }`}
+                        >
+                          <span className="font-semibold truncate">
+                            {t.label}
+                            {t.isClosed ? ' (Closed)' : ''}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[11px] font-bold text-slate-500">₹</span>
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              aria-label={`Amount for ${t.label}`}
+                              value={
+                                customAdvanceAmounts[t.key] ??
+                                String(
+                                  Number.isFinite(numericAdvancePerMonth) && numericAdvancePerMonth > 0
+                                    ? numericAdvancePerMonth
+                                    : ''
+                                )
+                              }
+                              onChange={(e) =>
+                                setCustomAdvanceAmounts((prev) => ({
+                                  ...prev,
+                                  [t.key]: e.target.value,
+                                }))
+                              }
+                              className="w-20 px-2 py-0.5 rounded-md border border-emerald-300 bg-white text-xs font-extrabold text-slate-900 text-right tabular-nums outline-none focus:border-emerald-600"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {currentMonthPortion > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 font-semibold border border-blue-200 tabular-nums">
+                          {getMonthLabel(year, month)}: {formatINR(currentMonthPortion)}
+                        </span>
+                      )}
+                      {advanceTargets.map((t) => (
+                        <span
+                          key={t.key}
+                          className={`px-2 py-0.5 rounded-md font-semibold border tabular-nums ${
+                            t.isClosed
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          {t.label}: {formatINR(getTargetAdvanceAmount(t.key))}
+                          {t.isClosed ? ' (Closed)' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
