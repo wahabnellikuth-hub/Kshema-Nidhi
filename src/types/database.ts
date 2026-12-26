@@ -119,6 +119,7 @@ export interface OrganisationSettings {
   member_portal_loan_apply_template?: string | null;
   member_portal_payee_name?: string | null;
   member_portal_payment_note?: string | null;
+  previous_payment_adjustment_enabled?: boolean;
   updated_at: string;
   updated_by: string | null;
 }
@@ -142,6 +143,7 @@ export interface MemberPortalSettings {
   member_portal_loan_apply_template: string | null;
   member_portal_payee_name: string | null;
   member_portal_payment_note: string | null;
+  previous_payment_adjustment_enabled?: boolean;
 }
 
 export interface MemberNotification {

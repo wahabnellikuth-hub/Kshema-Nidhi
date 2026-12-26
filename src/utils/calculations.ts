@@ -9,6 +9,12 @@ import type {
 } from '../types/database';
 import { compareSerialNumbers, toLocalDateKey } from './formatters';
 
+export const PREVIOUS_PAYMENT_ADJUSTMENT_NOTE = 'Previous payment adjustment (no date)';
+
+export function isPreviousPaymentAdjustment(payment: Pick<Payment, 'notes'>): boolean {
+  return (payment.notes ?? '').startsWith('Previous payment adjustment');
+}
+
 export function isCountedPayment(payment: Payment): boolean {
   return payment.verification_status === 'verified' && !payment.is_reversed;
 }

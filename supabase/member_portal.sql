@@ -23,6 +23,8 @@ alter table public.organisation_settings
   add column if not exists member_portal_payee_name text;
 alter table public.organisation_settings
   add column if not exists member_portal_payment_note text;
+alter table public.organisation_settings
+  add column if not exists previous_payment_adjustment_enabled boolean not null default false;
 
 -- 1b. Member Notifications (posted by admins/organisers, shown in Member Portal)
 create table if not exists public.member_notifications (
@@ -169,7 +171,8 @@ begin
     member_portal_screenshot_template,
     member_portal_loan_apply_template,
     member_portal_payee_name,
-    member_portal_payment_note
+    member_portal_payment_note,
+    previous_payment_adjustment_enabled
     into v_settings
     from public.organisation_settings
    where id = 1;
@@ -392,6 +395,33 @@ $$;
 
 revoke all on function public.set_loan_management_enabled(boolean) from public, anon;
 grant execute on function public.set_loan_management_enabled(boolean) to authenticated;
+
+-- 7b. RPC: Toggle Previous Payment Adjustment System (Super Admin & Organiser)
+create or replace function public.set_previous_payment_adjustment_enabled(
+  p_enabled boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+begin
+  if private.current_organiser_role() not in ('super_admin', 'organiser') then
+    return jsonb_build_object('ok', false, 'error', 'Only Super Admins or Organisers can toggle Previous Payment System.');
+  end if;
+
+  update public.organisation_settings
+     set previous_payment_adjustment_enabled = coalesce(p_enabled, false),
+         updated_at = now(),
+         updated_by = private.current_organiser_id()
+   where id = 1;
+
+  return jsonb_build_object('ok', true, 'previous_payment_adjustment_enabled', coalesce(p_enabled, false));
+end;
+$$;
+
+revoke all on function public.set_previous_payment_adjustment_enabled(boolean) from public, anon;
+grant execute on function public.set_previous_payment_adjustment_enabled(boolean) to authenticated;
 
 -- 8. Allow Organisers & Super Admins to delete loans and loan payments
 drop policy if exists "Super admins can delete loans" on public.member_loans;

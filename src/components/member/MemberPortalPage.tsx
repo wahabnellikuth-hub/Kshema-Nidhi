@@ -23,7 +23,6 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
   Sun,
   Trash2,
   User,
@@ -42,6 +41,7 @@ import type {
   MonthlyPeriod,
   Payment,
 } from '../../types/database';
+import { isPreviousPaymentAdjustment } from '../../utils/calculations';
 import {
   formatDate,
   formatDateTime,
@@ -74,7 +74,7 @@ function getGreeting(): string {
   return 'Good evening,';
 }
 
-function UpiBrandIcon({ app }: { app: 'gpay' | 'phonepe' | 'paytm' }) {
+function UpiBrandIcon({ app }: { app: 'gpay' | 'phonepe' | 'paytm' | 'whatsapp' }) {
   if (app === 'gpay') {
     return (
       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -111,6 +111,24 @@ function UpiBrandIcon({ app }: { app: 'gpay' | 'phonepe' | 'paytm' }) {
           fontFamily="sans-serif"
         >
           Pe
+        </text>
+      </svg>
+    );
+  }
+  if (app === 'whatsapp') {
+    return (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="11" fill="#25D366" />
+        <text
+          x="12"
+          y="16.2"
+          textAnchor="middle"
+          fontSize="12"
+          fontWeight="800"
+          fill="#FFFFFF"
+          fontFamily="sans-serif"
+        >
+          ₹
         </text>
       </svg>
     );
@@ -678,6 +696,9 @@ export function MemberPortalPage() {
             ? 'partial'
             : 'pending';
 
+      const isAdjustmentOnly =
+        pays.length > 0 && pays.every((p) => isPreviousPaymentAdjustment(p));
+
       return {
         key,
         label: getMonthLabel(entry.year, entry.month),
@@ -685,7 +706,8 @@ export function MemberPortalPage() {
         paid,
         status,
         settledOnTime: isPriorMonthSettledByJoiningDate,
-        latestDate: pays[0]?.payment_date ?? null,
+        isAdjustmentOnly,
+        latestDate: isAdjustmentOnly ? null : pays[0]?.payment_date ?? null,
         modes: [...new Set(pays.map((p) => p.payment_mode))].join(', '),
       };
     });
@@ -731,7 +753,7 @@ export function MemberPortalPage() {
     ].join('&');
   };
 
-  const buildUpiAppUrl = (app: 'generic' | 'gpay' | 'phonepe' | 'paytm') => {
+  const buildUpiAppUrl = (app: 'generic' | 'gpay' | 'phonepe' | 'paytm' | 'whatsapp') => {
     const query = buildUpiQuery();
     const isAndroid =
       typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
@@ -745,6 +767,7 @@ export function MemberPortalPage() {
         gpay: 'com.google.android.apps.nbu.paisa.user',
         phonepe: 'com.phonepe.app',
         paytm: 'net.one97.paytm',
+        whatsapp: 'com.whatsapp',
       };
       return `intent://pay?${query}#Intent;scheme=upi;package=${pkgMap[app]};end`;
     }
@@ -753,6 +776,7 @@ export function MemberPortalPage() {
       gpay: 'tez://upi/pay',
       phonepe: 'phonepe://pay',
       paytm: 'paytmmp://pay',
+      whatsapp: 'whatsapp://upi/pay',
     };
     return `${iosSchemeMap[app]}?${query}`;
   };
@@ -892,9 +916,9 @@ export function MemberPortalPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Banner Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-t-[3px] border-t-blue-700 border-b border-slate-200/80">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
           {/* Left: Menu / Settings icon + Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -903,7 +927,7 @@ export function MemberPortalPage() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="text-sm sm:text-base font-bold tracking-tight text-slate-800 truncate font-banner-malayalam">
+            <div className="text-xs sm:text-sm font-bold tracking-tight text-slate-800 truncate font-banner-malayalam">
               ക്ഷേമനിധി
             </div>
           </div>
@@ -1227,18 +1251,18 @@ export function MemberPortalPage() {
         {/* ==================== HOME TAB ==================== */}
         {activeTab === 'home' && (
           <>
-            {/* Small Organisation Banner (distinct emerald/teal color theme) */}
-            <div className="rounded-3xl bg-gradient-to-r from-emerald-800 via-teal-700 to-teal-600 px-4 py-3.5 text-white shadow-sm font-banner-malayalam">
+            {/* Organisation Banner (distinct emerald/teal color theme) */}
+            <div className="rounded-3xl bg-gradient-to-r from-emerald-800 via-teal-700 to-teal-600 px-5 py-5 sm:px-6 sm:py-6 text-white shadow-sm font-banner-malayalam">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm sm:text-base font-bold leading-snug truncate">
+                  <div className="text-base sm:text-lg font-bold leading-snug truncate">
                     ചുണ്ടമണ്ണ മഹല്ല് ക്ഷേമനിധി
                   </div>
-                  <div className="text-[10px] sm:text-[11px] font-bold tracking-wider uppercase text-teal-100 truncate">
+                  <div className="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-teal-100 truncate mt-0.5">
                     {orgName}
                   </div>
                 </div>
-                <div className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold shrink-0">
+                <div className="px-3 py-1.5 rounded-full bg-white/15 text-[11px] font-bold shrink-0">
                   Est. Jan 2026
                 </div>
               </div>
@@ -1319,9 +1343,9 @@ export function MemberPortalPage() {
               <div className="lg:col-span-7 space-y-5">
             {/* Greeting */}
             <div className="pt-1 flex items-start justify-between gap-2">
-              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] font-extrabold tracking-tight leading-[1.15] text-blue-900">
-                <span className="block">{getGreeting()}</span>
-                <span className="block uppercase text-blue-700">{activeMember.full_name}</span>
+              <h1 className="text-[28px] sm:text-[34px] lg:text-[38px] tracking-tight leading-[1.15] text-blue-900">
+                <span className="block font-normal">{getGreeting()}</span>
+                <span className="block font-extrabold uppercase text-blue-700">{activeMember.full_name}</span>
               </h1>
               <button
                 type="button"
@@ -1525,19 +1549,12 @@ export function MemberPortalPage() {
                       </div>
 
                       <div className="space-y-2">
-                        <a
-                          href={buildUpiAppUrl('generic')}
-                          onClick={() => handleLaunchUpiApp('your UPI app')}
-                          className="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
-                        >
-                          <Smartphone className="w-4 h-4" />
-                          Open UPI App to Pay
-                        </a>
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {[
                             { label: 'GPay', app: 'gpay' as const },
                             { label: 'PhonePe', app: 'phonepe' as const },
                             { label: 'Paytm', app: 'paytm' as const },
+                            { label: 'WhatsApp Pay', app: 'whatsapp' as const },
                           ].map((item) => (
                             <a
                               key={item.label}
@@ -1546,7 +1563,7 @@ export function MemberPortalPage() {
                               className="py-2.5 px-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
                             >
                               <UpiBrandIcon app={item.app} />
-                              <span>{item.label}</span>
+                              <span className="truncate">{item.label}</span>
                             </a>
                           ))}
                         </div>
@@ -1590,6 +1607,24 @@ export function MemberPortalPage() {
               </button>
             </div>
 
+            <div className="rounded-2xl bg-gradient-to-r from-blue-700 to-blue-600 px-4 py-3.5 text-white shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold text-blue-100">
+                  Total Paid to Kshemanidhi
+                </div>
+                <div className="text-xl font-extrabold tabular-nums mt-0.5">
+                  {formatINR(
+                    memberPayments
+                      .filter((p) => p.verification_status === 'verified' && !p.is_reversed)
+                      .reduce((sum, p) => sum + Number(p.amount || 0), 0)
+                  )}
+                </div>
+              </div>
+              <div className="text-right text-[11px] font-semibold text-blue-100">
+                <div>{historyRows.filter((r) => r.paid > 0).length} month(s) paid</div>
+              </div>
+            </div>
+
             <div className="bg-white rounded-3xl border border-slate-200/90 overflow-hidden divide-y divide-slate-100">
               {historyRows.map((row) => (
                 <div key={row.key} className="px-4 py-3.5 flex items-center justify-between gap-3">
@@ -1597,7 +1632,9 @@ export function MemberPortalPage() {
                     <div className="text-sm font-bold text-slate-900">{row.label}</div>
                     <div className="text-[11px] text-slate-500">
                       {row.paid > 0
-                        ? `Paid ${formatINR(row.paid)}${row.modes ? ` • ${row.modes}` : ''}${row.latestDate ? ` • ${formatDate(row.latestDate)}` : ''}`
+                        ? row.isAdjustmentOnly
+                          ? `Paid ${formatINR(row.paid)}`
+                          : `Paid ${formatINR(row.paid)}${row.modes ? ` • ${row.modes}` : ''}${row.latestDate ? ` • ${formatDate(row.latestDate)}` : ''}`
                         : row.settledOnTime
                           ? 'Paid on time'
                           : `Minimum due ${formatINR(row.expected)}`}

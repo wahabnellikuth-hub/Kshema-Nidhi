@@ -17,6 +17,10 @@ import type {
   VerificationStatus,
 } from '../types/database';
 import {
+  PREVIOUS_PAYMENT_ADJUSTMENT_NOTE,
+  isPreviousPaymentAdjustment,
+} from '../utils/calculations';
+import {
   getDefaultSelectedPeriod,
   getMonthLabel,
   getNextPeriod,
@@ -50,6 +54,7 @@ interface AppContextValue {
   setSelectedMonthYear: (year: number, month: number) => void;
   settings: OrganisationSettings;
   loanManagementEnabled: boolean;
+  previousPaymentAdjustmentEnabled: boolean;
   darkMode: boolean;
   toggleDarkMode: () => void;
   members: Member[];
@@ -152,6 +157,7 @@ interface AppContextValue {
         | 'member_portal_loan_apply_template'
         | 'member_portal_payee_name'
         | 'member_portal_payment_note'
+        | 'previous_payment_adjustment_enabled'
       >
     >
   ) => Promise<boolean>;
@@ -201,6 +207,15 @@ interface AppContextValue {
     member_portal_payment_note?: string | null;
   }) => Promise<boolean>;
   setLoanManagementEnabled: (enabled: boolean) => Promise<boolean>;
+  setPreviousPaymentAdjustmentEnabled: (enabled: boolean) => Promise<boolean>;
+  savePreviousPaymentAdjustments: (input: {
+    member_id: string;
+    entries: Array<{
+      year: number;
+      month: number;
+      amount: number;
+    }>;
+  }) => Promise<boolean>;
   uploadBrandingImage: (file: File, kind: 'logo' | 'banner' | 'qr') => Promise<string | null>;
   addOrUpdateOrganiser: (input: {
     id?: string;
@@ -242,6 +257,7 @@ const DEFAULT_SETTINGS: OrganisationSettings = {
   default_minimum_contribution: 200,
   payment_deadline_text: '1st–10th',
   loan_management_enabled: false,
+  previous_payment_adjustment_enabled: false,
   default_loan_amount: 10000,
   default_loan_months: 10,
   loan_eligibility_months: 4,
@@ -1351,6 +1367,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           | 'member_portal_loan_apply_template'
           | 'member_portal_payee_name'
           | 'member_portal_payment_note'
+          | 'previous_payment_adjustment_enabled'
         >
       >
     ) => {
@@ -2206,6 +2223,183 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [canEdit, currentOrganiser, isSuperAdmin, showToast, updateSettings, writeActivityLog]
   );
 
+  const setPreviousPaymentAdjustmentEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast(
+          'error',
+          'Only Super Admins or Organisers can toggle Previous Payment System.'
+        );
+        return false;
+      }
+
+      if (isSuperAdmin) {
+        return updateSettings({ previous_payment_adjustment_enabled: enabled });
+      }
+
+      const { data, error } = await supabase.rpc('set_previous_payment_adjustment_enabled', {
+        p_enabled: enabled,
+      });
+
+      if (error) {
+        showToast(
+          'error',
+          error.code === '42883'
+            ? 'Run updated supabase/member_portal.sql in Supabase SQL Editor first.'
+            : error.message
+        );
+        return false;
+      }
+
+      const res = (data ?? {}) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        showToast('error', res.error ?? 'Could not update Previous Payment System.');
+        return false;
+      }
+
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'previous_payment_system_toggled',
+        entity_type: 'settings',
+        summary: `${enabled ? 'Activated' : 'Deactivated'} Previous Payment Adjustment System`,
+      });
+
+      setSettings((prev) => ({
+        ...prev,
+        previous_payment_adjustment_enabled: enabled,
+      }));
+      showToast(
+        'success',
+        `Previous Payment System ${enabled ? 'activated' : 'deactivated'}.`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, isSuperAdmin, showToast, updateSettings, writeActivityLog]
+  );
+
+  const savePreviousPaymentAdjustments = useCallback(
+    async (input: {
+      member_id: string;
+      entries: Array<{
+        year: number;
+        month: number;
+        amount: number;
+      }>;
+    }) => {
+      if (!supabase || !canEdit || !currentOrganiser) {
+        showToast('error', 'You do not have permission to edit previous payments.');
+        return false;
+      }
+      if (input.entries.length === 0) {
+        showToast('error', 'Select at least one month to update.');
+        return false;
+      }
+
+      const resolved: Array<{
+        entry: (typeof input.entries)[number];
+        period: MonthlyPeriod;
+      }> = [];
+      for (const entry of input.entries) {
+        if (!Number.isFinite(entry.amount) || entry.amount <= 0) {
+          showToast(
+            'error',
+            `Invalid amount for ${getMonthLabel(entry.year, entry.month)}.`
+          );
+          return false;
+        }
+        const period = await ensurePeriodExists(entry.year, entry.month);
+        if (!period) return false;
+        if (period.status === 'closed') {
+          showToast(
+            'error',
+            `${getMonthLabel(entry.year, entry.month)} is closed and cannot be edited.`
+          );
+          return false;
+        }
+        resolved.push({ entry, period });
+      }
+
+      const nowIso = new Date().toISOString();
+      const batchId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+      const toInsert: Array<Record<string, unknown>> = [];
+      let updatedCount = 0;
+
+      for (let i = 0; i < resolved.length; i += 1) {
+        const { entry, period } = resolved[i];
+        const existingAdjustment = payments.find(
+          (p) =>
+            p.member_id === input.member_id &&
+            p.monthly_period_id === period.id &&
+            !p.is_reversed &&
+            isPreviousPaymentAdjustment(p)
+        );
+
+        if (existingAdjustment) {
+          const { error: updErr } = await supabase
+            .from('payments')
+            .update({
+              amount: entry.amount,
+              verification_status: 'verified',
+              verified_by: currentOrganiser.id,
+              verified_at: nowIso,
+            })
+            .eq('id', existingAdjustment.id);
+          if (updErr) {
+            showToast('error', updErr.message);
+            return false;
+          }
+          updatedCount += 1;
+        } else {
+          toInsert.push({
+            member_id: input.member_id,
+            monthly_period_id: period.id,
+            amount: entry.amount,
+            payment_mode: 'Cash',
+            payment_date: new Date(entry.year, entry.month - 1, 1, 12, 0, 0).toISOString(),
+            verification_status: 'verified',
+            recorded_by: currentOrganiser.id,
+            recorded_by_name: currentOrganiser.full_name,
+            verified_by: currentOrganiser.id,
+            verified_at: nowIso,
+            notes: PREVIOUS_PAYMENT_ADJUSTMENT_NOTE,
+            client_request_id: `prev-adj-${batchId}-${i}`,
+          });
+        }
+      }
+
+      if (toInsert.length > 0) {
+        const { error: insErr } = await supabase.from('payments').insert(toInsert);
+        if (insErr) {
+          showToast('error', insErr.message);
+          return false;
+        }
+      }
+
+      const member = members.find((m) => m.id === input.member_id);
+      const monthLabels = resolved.map((r) => getMonthLabel(r.entry.year, r.entry.month));
+      await writeActivityLog({
+        actor: currentOrganiser,
+        action: 'previous_payments_adjusted',
+        entity_type: 'payment',
+        summary: `Adjusted ${resolved.length} previous month(s) [${monthLabels.join(', ')}] for ${member?.full_name ?? 'Member'}`,
+      });
+
+      await refreshAllData();
+      showToast(
+        'success',
+        `Saved previous payment amounts for ${resolved.length} month(s)${
+          updatedCount > 0 ? ` (${updatedCount} updated)` : ''
+        }.`
+      );
+      return true;
+    },
+    [canEdit, currentOrganiser, ensurePeriodExists, members, payments, refreshAllData, showToast, writeActivityLog]
+  );
+
   const updateLoanPayment = useCallback(
     async (
       loanPaymentId: string,
@@ -2550,6 +2744,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSelectedMonthYear,
     settings,
     loanManagementEnabled: Boolean(settings.loan_management_enabled),
+    previousPaymentAdjustmentEnabled: Boolean(settings.previous_payment_adjustment_enabled),
     darkMode,
     toggleDarkMode,
     members,
@@ -2587,6 +2782,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deleteLoan,
     updateMemberPortalSettings,
     setLoanManagementEnabled,
+    setPreviousPaymentAdjustmentEnabled,
+    savePreviousPaymentAdjustments,
     uploadBrandingImage,
     addOrUpdateOrganiser,
     reviewOrganiserRequest,

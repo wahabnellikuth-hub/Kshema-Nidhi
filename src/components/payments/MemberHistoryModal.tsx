@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle, RotateCcw, Edit3, Plus } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import type { Member, Payment } from '../../types/database';
 import { useApp } from '../../context/AppContext';
+import { isPreviousPaymentAdjustment } from '../../utils/calculations';
 import { formatDateTime, formatINR } from '../../utils/formatters';
 import { getMonthLabel } from '../../utils/periods';
 
@@ -135,8 +136,9 @@ export function MemberHistoryModal({
                         </span>
                       </div>
                       <div className="text-xs text-slate-600 mt-1">
-                        <span className="font-semibold">{periodInfo?.label ?? 'Month'}</span> •{' '}
-                        {formatDateTime(payment.payment_date)}
+                        <span className="font-semibold">{periodInfo?.label ?? 'Month'}</span>
+                        {!isPreviousPaymentAdjustment(payment) &&
+                          ` • ${formatDateTime(payment.payment_date)}`}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         Recorded by: {payment.recorded_by_name || 'Organiser'}

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Bell,
+  CalendarRange,
   Check,
   Copy,
   ExternalLink,
@@ -19,7 +20,9 @@ import {
 import { useApp } from '../../context/AppContext';
 import { supabase } from '../../lib/supabase';
 import type { MemberNotification } from '../../types/database';
-import { formatDateTime, normalizeMobileNumber } from '../../utils/formatters';
+import { isCountedPayment, isPreviousPaymentAdjustment } from '../../utils/calculations';
+import { compareSerialNumbers, formatDateTime, formatINR, normalizeMobileNumber } from '../../utils/formatters';
+import { getMonthLabel, getPeriodKey, listPeriodsFromStart } from '../../utils/periods';
 
 export const DEFAULT_PORTAL_SCREENSHOT_TEMPLATE = `അസ്സലാമു അലൈക്കും,
 {{month_label}} മാസത്തെ ക്ഷേമനിധി വരിസംഖ്യ അടച്ചിട്ടുണ്ട്.
@@ -47,9 +50,14 @@ export function MembersPortalAdminPage() {
   const {
     settings,
     members,
+    payments,
+    monthlyPeriods,
+    previousPaymentAdjustmentEnabled,
     currentOrganiser,
     canEdit,
     updateMemberPortalSettings,
+    setPreviousPaymentAdjustmentEnabled,
+    savePreviousPaymentAdjustments,
     uploadBrandingImage,
     resetMemberPortalPassword,
     showToast,
@@ -74,6 +82,124 @@ export function MembersPortalAdminPage() {
   const [search, setSearch] = useState('');
   const [resettingPhone, setResettingPhone] = useState<string | null>(null);
 
+  // Previous Payment System state
+  const [togglingPrevSystem, setTogglingPrevSystem] = useState(false);
+  const [prevMemberSearch, setPrevMemberSearch] = useState('');
+  const [selectedPrevMemberId, setSelectedPrevMemberId] = useState('');
+  const [selectedPrevPeriodKeys, setSelectedPrevPeriodKeys] = useState<string[]>([]);
+  const [prevBulkAmount, setPrevBulkAmount] = useState(
+    String(settings.default_minimum_contribution || 200)
+  );
+  const [savingPrevAdjustments, setSavingPrevAdjustments] = useState(false);
+
+  const sortedMembers = useMemo(
+    () => [...members].sort((a, b) => compareSerialNumbers(a.serial_number, b.serial_number)),
+    [members]
+  );
+
+  const filteredPrevMembers = useMemo(() => {
+    const q = prevMemberSearch.trim().toLowerCase();
+    if (!q) return sortedMembers;
+    return sortedMembers.filter(
+      (m) =>
+        m.full_name.toLowerCase().includes(q) ||
+        m.serial_number.toLowerCase().includes(q) ||
+        m.mobile_number.toLowerCase().includes(q)
+    );
+  }, [prevMemberSearch, sortedMembers]);
+
+  const selectedPrevMember = useMemo(
+    () => members.find((m) => m.id === selectedPrevMemberId) ?? null,
+    [members, selectedPrevMemberId]
+  );
+
+  const prevMemberMonths = useMemo(() => {
+    if (!selectedPrevMember) return [];
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+
+    let joinPeriodKey = '2026-01';
+    if (selectedPrevMember.registration_date) {
+      const reg = new Date(selectedPrevMember.registration_date);
+      if (!Number.isNaN(reg.getTime())) {
+        joinPeriodKey = getPeriodKey(reg.getFullYear(), reg.getMonth() + 1);
+      }
+    }
+
+    const periodByKey = new Map(monthlyPeriods.map((p) => [p.period_key, p]));
+    return listPeriodsFromStart(curYear, curMonth)
+      .filter((entry) => entry.key >= joinPeriodKey)
+      .map((entry) => {
+        const period = periodByKey.get(entry.key);
+        const monthPayments = period
+          ? payments.filter(
+              (p) =>
+                p.member_id === selectedPrevMember.id &&
+                p.monthly_period_id === period.id &&
+                isCountedPayment(p)
+            )
+          : [];
+        const paid = monthPayments.reduce((sum, p) => sum + Number(p.amount), 0);
+        const hasAdjustment = monthPayments.some((p) => isPreviousPaymentAdjustment(p));
+        return {
+          key: entry.key,
+          year: entry.year,
+          month: entry.month,
+          label: getMonthLabel(entry.year, entry.month),
+          paid,
+          hasAdjustment,
+          isClosed: period?.status === 'closed',
+        };
+      });
+  }, [monthlyPeriods, payments, selectedPrevMember]);
+
+  useEffect(() => {
+    setSelectedPrevPeriodKeys([]);
+  }, [selectedPrevMemberId]);
+
+  const handleTogglePrevSystem = async () => {
+    if (!canEdit) return;
+    setTogglingPrevSystem(true);
+    try {
+      await setPreviousPaymentAdjustmentEnabled(!previousPaymentAdjustmentEnabled);
+    } finally {
+      setTogglingPrevSystem(false);
+    }
+  };
+
+  const handleApplyPrevBulk = async () => {
+    if (!selectedPrevMember) return;
+    const numericAmt = Number(prevBulkAmount);
+    if (!Number.isFinite(numericAmt) || numericAmt <= 0) {
+      showToast('error', 'Enter a valid amount greater than ₹0.');
+      return;
+    }
+    const entries = prevMemberMonths
+      .filter((m) => selectedPrevPeriodKeys.includes(m.key) && !m.isClosed)
+      .map((m) => ({
+        year: m.year,
+        month: m.month,
+        amount: numericAmt,
+      }));
+    if (entries.length === 0) {
+      showToast('error', 'Select at least one open month to update.');
+      return;
+    }
+    setSavingPrevAdjustments(true);
+    try {
+      const ok = await savePreviousPaymentAdjustments({
+        member_id: selectedPrevMember.id,
+        entries,
+      });
+      if (ok) {
+        setSelectedPrevPeriodKeys([]);
+      }
+    } finally {
+      setSavingPrevAdjustments(false);
+    }
+  };
+
   // Member Notifications state
   const [notifications, setNotifications] = useState<MemberNotification[]>([]);
   const [notifLoading, setNotifLoading] = useState(false);
@@ -82,6 +208,8 @@ export function MembersPortalAdminPage() {
   const [notifMessage, setNotifMessage] = useState('');
   const [sendingNotif, setSendingNotif] = useState(false);
   const [deletingNotifId, setDeletingNotifId] = useState<string | null>(null);
+  const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [notificationsExpanded, setNotificationsExpanded] = useState(false);
 
   const loadNotifications = async () => {
     if (!supabase) return;
@@ -516,23 +644,34 @@ export function MembersPortalAdminPage() {
       {/* Loan Application Rules & WhatsApp Message Templates */}
       <form
         onSubmit={handleSaveRulesAndTemplates}
-        className="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-6 space-y-5 shadow-2xs"
+        className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs"
       >
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">
+                Loan Application Rules &amp; WhatsApp Templates
+              </h2>
+            </div>
           </div>
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">
-              Loan Application Rules &amp; WhatsApp Message Templates
-            </h2>
-            <p className="text-xs text-slate-500">
-              Customize the rules shown when members click &ldquo;Apply for Loan&rdquo; and the WhatsApp messages they send
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => setRulesExpanded((prev) => !prev)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
+              rulesExpanded
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+            }`}
+          >
+            {rulesExpanded ? 'Hide' : 'Edit Rules & Templates'}
+          </button>
         </div>
 
-        <div className="space-y-4">
+        {rulesExpanded && (
+          <div className="px-4 sm:px-6 pb-5 pt-3 border-t border-slate-100 space-y-4">
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <label className="block text-xs font-semibold text-slate-700">
@@ -625,28 +764,38 @@ export function MembersPortalAdminPage() {
               {savingTemplates ? 'Saving...' : 'Save Rules & Templates'}
             </button>
           )}
-        </div>
+          </div>
+        )}
       </form>
 
       {/* Member Notifications Manager */}
       <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
               <Bell className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold text-slate-900 truncate">
                 Member Notifications ({notifications.length})
               </h2>
-              <p className="text-xs text-slate-500">
-                Send announcements to the Notifications tab in the Member Portal (Malayalam / English)
-              </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setNotificationsExpanded((prev) => !prev)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors shrink-0 ${
+              notificationsExpanded
+                ? 'bg-amber-600 text-white border-amber-600'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+            }`}
+          >
+            {notificationsExpanded ? 'Hide' : 'Send / Manage'}
+          </button>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-5">
+        {notificationsExpanded && (
+          <div className="p-4 sm:p-6 border-t border-slate-100 space-y-5">
           {notifMissingTable ? (
             <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
               Notifications table not found yet. Run the updated{' '}
@@ -744,7 +893,252 @@ export function MembersPortalAdminPage() {
               )}
             </>
           )}
+          </div>
+        )}
+      </div>
+
+      {/* Previous Payment System (Bulk Month Editor) */}
+      <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
+        <div className="px-4 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+              <CalendarRange className="w-4 h-4 text-blue-600" />
+              Previous Payment System (Bulk Month Editor)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Adjust previous months&apos; amounts from a member&apos;s joining date to the current month in bulk (shown in history without a payment date).
+            </p>
+          </div>
+          {canEdit && (
+            <button
+              type="button"
+              disabled={togglingPrevSystem}
+              onClick={() => void handleTogglePrevSystem()}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 disabled:opacity-60 ${
+                previousPaymentAdjustmentEnabled
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+              }`}
+            >
+              {togglingPrevSystem
+                ? 'Saving...'
+                : previousPaymentAdjustmentEnabled
+                  ? 'System Active (Click to Disable)'
+                  : 'Activate Previous Payment System'}
+            </button>
+          )}
         </div>
+
+        {!previousPaymentAdjustmentEnabled ? (
+          <div className="p-5 text-xs text-slate-500 bg-slate-50/70">
+            Previous payment adjustment system is currently inactive. Activate it above to select a member and set previous months&apos; amounts in bulk.
+          </div>
+        ) : (
+          <div className="p-4 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Search Member
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={prevMemberSearch}
+                    onChange={(e) => setPrevMemberSearch(e.target.value)}
+                    placeholder="Search by serial #, name or mobile..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Select Member
+                </label>
+                <select
+                  value={selectedPrevMemberId}
+                  onChange={(e) => setSelectedPrevMemberId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold outline-none focus:border-blue-500"
+                >
+                  <option value="">-- Choose a member --</option>
+                  {filteredPrevMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      #{m.serial_number} • {m.full_name} ({m.mobile_number})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {selectedPrevMember && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-800">
+                    #{selectedPrevMember.serial_number} {selectedPrevMember.full_name}{' '}
+                    <span className="font-medium text-slate-500">
+                      (Joined:{' '}
+                      {selectedPrevMember.registration_date
+                        ? getMonthLabel(
+                            new Date(selectedPrevMember.registration_date).getFullYear(),
+                            new Date(selectedPrevMember.registration_date).getMonth() + 1
+                          )
+                        : 'Jan 2026'}
+                      )
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedPrevPeriodKeys(
+                          prevMemberMonths.filter((m) => !m.isClosed).map((m) => m.key)
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedPrevPeriodKeys(
+                          prevMemberMonths
+                            .filter((m) => !m.isClosed && m.paid === 0)
+                            .map((m) => m.key)
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700"
+                    >
+                      Select Unpaid
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedPrevPeriodKeys(
+                          prevMemberMonths
+                            .filter((m) => !m.isClosed)
+                            .slice(0, 6)
+                            .map((m) => m.key)
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700"
+                    >
+                      First 6 Months
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPrevPeriodKeys([])}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-500"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                {prevMemberMonths.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-3">
+                    No months found from this member&apos;s joining date to the current month.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-64 overflow-y-auto pr-1">
+                    {prevMemberMonths.map((m) => {
+                      const checked = selectedPrevPeriodKeys.includes(m.key);
+                      return (
+                        <label
+                          key={m.key}
+                          className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                            m.isClosed
+                              ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                              : checked
+                                ? 'bg-blue-50 border-blue-400 text-blue-950'
+                                : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={m.isClosed}
+                            checked={checked}
+                            onChange={(e) => {
+                              const isChecked = e.target.checked;
+                              setSelectedPrevPeriodKeys((prev) =>
+                                isChecked
+                                  ? [...prev, m.key]
+                                  : prev.filter((k) => k !== m.key)
+                              );
+                            }}
+                            className="mt-0.5 accent-blue-600 rounded shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{m.label}</div>
+                            <div className="text-[11px] tabular-nums mt-0.5">
+                              {m.paid > 0 ? (
+                                <span className="text-emerald-700 font-bold">
+                                  {formatINR(m.paid)}
+                                  {m.hasAdjustment ? ' • Adj' : ''}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">₹0 (Unpaid)</span>
+                              )}
+                              {m.isClosed && <span className="text-red-500 ml-1">(Closed)</span>}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {canEdit && prevMemberMonths.length > 0 && (
+                  <div className="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-slate-200/80">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Amount for Selected Months (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={prevBulkAmount}
+                          onChange={(e) => setPrevBulkAmount(e.target.value)}
+                          className="w-28 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-sm font-extrabold text-slate-900 tabular-nums outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1 pt-4">
+                        {[200, 300, 500, 1000].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setPrevBulkAmount(String(preset))}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${
+                              Number(prevBulkAmount) === preset
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            ₹{preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={savingPrevAdjustments || selectedPrevPeriodKeys.length === 0}
+                      onClick={() => void handleApplyPrevBulk()}
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs"
+                    >
+                      {savingPrevAdjustments
+                        ? 'Saving...'
+                        : `Apply ${formatINR(Number(prevBulkAmount) || 0)} to ${selectedPrevPeriodKeys.length} Month(s)`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Member Portal Password Resets */}
